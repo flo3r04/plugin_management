@@ -2,7 +2,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createFixture } from './helpers.js';
+import { createFixture, writeFixture } from './helpers.js';
 import { createAppServer } from '../src/server.js';
 import { fakeTranslateRunner } from './translation-jobs.test.js';
 
@@ -11,11 +11,16 @@ let server;
 let base;
 let origin;
 let changes = 0;
+let projDir;
 
 before(async () => {
   fx = createFixture();
+  projDir = join(fx.root, 'work', 'proj');
+  writeFixture(join(projDir, 'keep.txt'), 'x');
+  const claudeJsonPath = join(fx.root, 'home', '.claude.json');
+  writeFixture(claudeJsonPath, { projects: { [projDir.replaceAll('\\', '/')]: {} } });
   server = createAppServer({
-    configDir: fx.root, dataDir: join(fx.root, 'app-data'), runner: fakeTranslateRunner(), onChange: () => { changes += 1; },
+    configDir: fx.root, dataDir: join(fx.root, 'app-data'), runner: fakeTranslateRunner(), onChange: () => { changes += 1; }, claudeJsonPath,
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
@@ -168,4 +173,35 @@ test('정적 파일과 보안 헤더를 제공하고 경로 탐색을 막는다'
   assert.equal((await fetch(`${base}/app.js`)).status, 200);
   assert.equal((await fetch(`${base}/..%2fpackage.json`)).status, 404);
   assert.equal((await fetch(`${base}/api/unknown`)).status, 404);
+});
+
+const postFolderState = (body, headers = {}) => fetch(`${base}/api/projects/plugins`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json', origin, ...headers },
+  body: JSON.stringify(body),
+});
+
+test('폴더별 API: 목록 조회 → 상태 조회 → 그 폴더에서만 끄기', async () => {
+  const list = await getJson('/api/projects');
+  assert.equal(list.status, 200);
+  assert.deepEqual(list.body.data.folders.map((f) => f.path), [projDir]);
+
+  const userBefore = readFileSync(join(fx.root, 'settings.json'), 'utf8');
+  const changesBefore = changes;
+  const res = await postFolderState({ path: projDir, id: 'demo@market', state: 'off' });
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).data.effective, false);
+  assert.equal(changes, changesBefore + 1);
+
+  const states = await getJson(`/api/projects/plugins?path=${encodeURIComponent(projDir)}`);
+  const demo = states.body.data.plugins.find((p) => p.id === 'demo@market');
+  assert.deepEqual([demo.user, demo.local, demo.effective], [true, false, false]);
+  assert.equal(readFileSync(join(fx.root, 'settings.json'), 'utf8'), userBefore);
+});
+
+test('폴더별 API 도 출처·형식 검사를 하고, 목록에 없는 폴더는 403', async () => {
+  assert.equal((await postFolderState({ path: projDir, id: 'demo@market', state: 'on' }, { origin: 'http://evil.example' })).status, 403);
+  assert.equal((await postFolderState({ path: projDir, id: 'demo@market', state: 'on' }, { 'content-type': 'text/plain' })).status, 415);
+  assert.equal((await postFolderState({ path: fx.root, id: 'demo@market', state: 'on' })).status, 403);
+  assert.equal((await getJson(`/api/projects/plugins?path=${encodeURIComponent(fx.root)}`)).status, 403);
 });
