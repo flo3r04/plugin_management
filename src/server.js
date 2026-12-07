@@ -11,7 +11,7 @@ import { createClaudeRunner } from './translator.js';
 
 const APP_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_DIR = join(APP_DIR, 'public');
-const DEFAULT_DATA_DIR = join(APP_DIR, 'data');
+export const DEFAULT_DATA_DIR = join(APP_DIR, 'data');
 
 /** 화이트리스트에 있는 정적 파일만 제공한다(경로 탐색 차단). */
 const STATIC_FILES = new Map([
@@ -19,6 +19,7 @@ const STATIC_FILES = new Map([
   ['/index.html', ['index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/features.js', ['features.js', 'text/javascript; charset=utf-8']],
+  ['/static-api.js', ['static-api.js', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
 ]);
 
@@ -99,7 +100,11 @@ const handlePost = async (ctx, req, res, url, port) => {
   if (error) return undefined;
   const id = decodeId((toggle ?? translate)[1]);
   if (id === null) return fail(res, 400, ID_ERROR);
-  if (toggle) return ok(res, togglePlugin(ctx.configDir, id, body?.enabled));
+  if (toggle) {
+    const result = togglePlugin(ctx.configDir, id, body?.enabled);
+    ctx.notifyChange();
+    return ok(res, result);
+  }
   return sendJson(res, 202, { success: true, data: startTranslation(ctx.configDir, id, ctx), error: null });
 };
 
@@ -124,12 +129,22 @@ const handleGet = async (ctx, res, url) => {
 
 /**
  * 로컬 플러그인 관리 웹 서버를 만든다. listen 은 호출하는 쪽에서 한다.
- * @param {{ configDir: string, dataDir?: string, runner?: (prompt: string) => Promise<string> }} options
- *   dataDir: 번역 저장 폴더(기본: 앱 폴더/data), runner: 번역 실행기(기본: claude CLI)
+ * @param {{ configDir: string, dataDir?: string, runner?: (prompt: string) => Promise<string>, onChange?: () => void }} options
+ *   dataDir: 번역 저장 폴더(기본: 앱 폴더/data), runner: 번역 실행기(기본: claude CLI),
+ *   onChange: 켜기/끄기·번역 완료 후 호출(스냅샷 HTML 갱신용)
  * @returns {import('node:http').Server}
  */
-export function createAppServer({ configDir, dataDir = DEFAULT_DATA_DIR, runner = createClaudeRunner() }) {
-  const ctx = Object.freeze({ configDir, dataDir, jobs: createTranslationManager({ dataDir, runner }) });
+export function createAppServer({ configDir, dataDir = DEFAULT_DATA_DIR, runner = createClaudeRunner(), onChange = () => {} }) {
+  // 후처리(onChange) 실패가 요청 처리를 망치지 않게 한다.
+  const notifyChange = () => {
+    try {
+      onChange();
+    } catch (err) {
+      process.stderr.write(`[plugin-management] 변경 후처리 실패: ${err instanceof Error ? err.message : String(err)}\n`);
+    }
+  };
+  const jobs = createTranslationManager({ dataDir, runner, onFinish: notifyChange });
+  const ctx = Object.freeze({ configDir, dataDir, jobs, notifyChange });
   const server = createServer(async (req, res) => {
     const { port } = server.address();
     try {

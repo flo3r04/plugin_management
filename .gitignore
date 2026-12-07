@@ -7,3 +7,5 @@ coverage/
 .DS_Store
 Thumbs.db
 data/
+플러그인 관리.html
+*.tmp

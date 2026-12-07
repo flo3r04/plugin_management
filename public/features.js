@@ -20,7 +20,7 @@ const widthClass = (job) => `progress-bar w${Math.round((job.total ? job.done / 
 
 /**
  * @param {object} d 플러그인 상세 (GET /api/plugins/:id)
- * @param {{ el: Function, api: Function, toast: Function, refresh: () => Promise<void> }} deps
+ * @param {{ el: Function, api: Function, toast: Function, readOnly?: boolean, refresh: () => Promise<void> }} deps
  * @returns {Node[]}
  */
 export function featuresTab(d, deps) {
@@ -50,6 +50,8 @@ function summaryCard(d, deps) {
     body.push(el('div', { class: 'progress' }, el('div', { class: widthClass(job) })));
     body.push(el('p', { class: 'muted progress-text', text: progressText(job) }));
     schedulePoll(d.id, deps);
+  } else if (deps.readOnly && (remaining > 0 || tr.overview.length === 0)) {
+    body.push(el('p', { class: 'hint', text: `번역되지 않은 기능이 ${remaining}개 있습니다. 번역은 "플러그인 관리 앱 실행.cmd" 로 앱을 실행한 뒤 이 탭에서 할 수 있습니다.` }));
   } else if (remaining > 0 || tr.overview.length === 0) {
     if (job.status === 'error') body.push(el('p', { class: 'error-text', text: `번역이 중단되었습니다: ${job.error}` }));
     const label = translated > 0 ? `남은 ${remaining}개 이어서 번역하기` : `한국어로 번역·요약하기 (${total}개)`;

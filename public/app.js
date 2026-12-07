@@ -1,5 +1,10 @@
 // 플러그인 관리 앱 프런트엔드. 플러그인 텍스트는 신뢰할 수 없으므로 textContent 로만 렌더링한다.
 import { featuresTab, stopFeaturePolling } from './features.js';
+import { readSnapshot, createStaticApi, STATIC_MODE_MESSAGE } from './static-api.js';
+
+/** "플러그인 관리.html" 로 열었으면 파일 안의 스냅샷을 쓰고, 아니면 로컬 서버 API 를 쓴다. */
+const SNAPSHOT = readSnapshot();
+const READ_ONLY = SNAPSHOT !== null;
 
 const state = { plugins: [], selectedId: null, detail: null, tab: 'overview' };
 const $ = (id) => document.getElementById(id);
@@ -21,7 +26,10 @@ function el(tag, props = {}, children = []) {
   return node;
 }
 
+const staticApi = READ_ONLY ? createStaticApi(SNAPSHOT) : null;
+
 async function api(path, options = {}) {
+  if (staticApi) return staticApi(path, options);
   const res = await fetch(path, options);
   const body = await res.json().catch(() => ({ success: false, error: '응답을 해석할 수 없습니다.' }));
   if (!res.ok || !body.success) throw new Error(body.error || `요청 실패 (${res.status})`);
@@ -80,10 +88,11 @@ function toggleSwitch(detail) {
     role: 'switch',
     'aria-label': `${detail.name} 켜기/끄기`,
     checked: detail.enabled,
-    disabled: detail.scope !== 'user',
+    disabled: READ_ONLY || detail.scope !== 'user',
     onchange: (e) => setEnabled(detail.id, e.target.checked, e.target),
   });
-  return el('label', { class: 'switch', title: detail.scope !== 'user' ? '이 범위는 터미널에서 변경하세요' : '' }, [
+  const reason = READ_ONLY ? STATIC_MODE_MESSAGE : detail.scope !== 'user' ? '이 범위는 터미널에서 변경하세요' : '';
+  return el('label', { class: 'switch', title: reason }, [
     input, el('span', { class: 'track' }), el('span', { text: detail.enabled ? '켜짐' : '꺼짐' }),
   ]);
 }
@@ -138,7 +147,7 @@ function optionsTab(d) {
 
 const TABS = [
   ['overview', '개요·장점', overviewTab],
-  ['features', '기능 (한국어 요약)', (d) => featuresTab(d, { el, api, toast, refresh: () => selectPlugin(d.id) })],
+  ['features', '기능 (한국어 요약)', (d) => featuresTab(d, { el, api, toast, readOnly: READ_ONLY, refresh: () => selectPlugin(d.id) })],
   ['toggle', '켜고 끄기', toggleTab],
   ['options', '옵션', optionsTab],
 ];

@@ -13,9 +13,11 @@ const chunk = (list, size) => Array.from({ length: Math.ceil(list.length / size)
 /**
  * 플러그인별 번역 작업을 백그라운드로 실행하고 진행 상태를 관리한다.
  * 묶음 하나가 끝날 때마다 저장하므로 실패해도 다시 시작하면 남은 항목만 번역한다.
- * @param {{ dataDir: string, runner: (prompt: string) => Promise<string>, batchSize?: number, concurrency?: number }} options
+ * @param {{ dataDir: string, runner: (prompt: string) => Promise<string>, batchSize?: number, concurrency?: number, onFinish?: (id: string) => void }} options
  */
-export function createTranslationManager({ dataDir, runner, batchSize = DEFAULT_BATCH_SIZE, concurrency = DEFAULT_CONCURRENCY }) {
+export function createTranslationManager({
+  dataDir, runner, batchSize = DEFAULT_BATCH_SIZE, concurrency = DEFAULT_CONCURRENCY, onFinish = () => {},
+}) {
   /** @type {Map<string, {status: string, done: number, total: number, error: string | null, promise: Promise<void>}>} */
   const jobs = new Map();
 
@@ -90,7 +92,9 @@ export function createTranslationManager({ dataDir, runner, batchSize = DEFAULT_
         .catch((err) => {
           job.status = 'error';
           job.error = err instanceof Error ? err.message : String(err);
-        });
+        })
+        .then(() => onFinish(id))
+        .catch(() => {}); // onFinish 의 오류가 작업 상태를 바꾸지 않게 한다.
       return publicStatus(job);
     },
 
