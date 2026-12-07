@@ -4,10 +4,15 @@ import { parseFrontmatter } from './frontmatter.js';
 import { readJsonFile, isPlainObject } from './json-file.js';
 
 const MAX_MD_BYTES = 256 * 1024;
+const MAX_DIR_ENTRIES = 2000;
 
+/** 심볼릭 링크는 플러그인 폴더 밖의 파일을 가리킬 수 있으므로 건너뛴다. */
 const listDir = (dir) => {
   try {
-    return readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    return readdirSync(dir, { withFileTypes: true })
+      .filter((e) => !e.isSymbolicLink())
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .slice(0, MAX_DIR_ENTRIES);
   } catch {
     return [];
   }

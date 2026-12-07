@@ -3,7 +3,12 @@ import { spawn } from 'node:child_process';
 import { createAppServer } from '../src/server.js';
 import { resolveConfigDir, HOST, DEFAULT_PORT } from '../src/config.js';
 
-const port = Number.parseInt(process.env.PORT ?? '', 10) || DEFAULT_PORT;
+const MAX_PORT = 65535;
+const requestedPort = Number.parseInt(process.env.PORT ?? '', 10);
+const port = requestedPort >= 1 && requestedPort <= MAX_PORT ? requestedPort : DEFAULT_PORT;
+if (process.env.PORT && port !== requestedPort) {
+  process.stderr.write(`PORT 값(${process.env.PORT})이 올바르지 않아 기본 포트 ${DEFAULT_PORT} 를 사용합니다.\n`);
+}
 const configDir = resolveConfigDir();
 const url = `http://${HOST}:${port}`;
 

@@ -27,7 +27,7 @@ export function parseFrontmatter(text) {
   if (typeof text !== 'string') return {};
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   if (lines[0]?.trim() !== '---') return {};
-  const end = lines.indexOf('---', 1);
+  const end = lines.findIndex((line, i) => i > 0 && line.trim() === '---');
   if (end === -1) return {};
 
   const body = lines.slice(1, end);
@@ -44,8 +44,11 @@ export function parseFrontmatter(text) {
     if (BLOCK_MARKERS.has(marker) || marker === '') {
       const { block, next } = collectBlock(body, i + 1);
       const parts = block.filter((line) => line !== '');
-      const isNestedMap = marker === '' && parts.some((line) => KEY_LINE.test(line));
-      if (!isNestedMap && parts.length > 0) {
+      const isList = marker === '' && parts.length > 0 && parts.every((line) => line.startsWith('- '));
+      const isNestedMap = marker === '' && !isList && parts.some((line) => KEY_LINE.test(line));
+      if (isList) {
+        entries.push([key, parts.map((line) => unquote(line.slice(2))).join(', ')]);
+      } else if (!isNestedMap && parts.length > 0) {
         entries.push([key, marker.startsWith('|') ? parts.join('\n') : parts.join(' ')]);
       }
       i = next;

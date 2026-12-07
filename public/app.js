@@ -204,7 +204,9 @@ async function selectPlugin(id) {
   state.selectedId = id;
   $('global-search').value = '';
   try {
-    state.detail = await api(`/api/plugins/${encodeURIComponent(id)}`);
+    const detail = await api(`/api/plugins/${encodeURIComponent(id)}`);
+    if (state.selectedId !== id) return; // 더 늦게 도착한 이전 선택의 응답은 버린다.
+    state.detail = detail;
     renderDetail();
     renderSidebarSelection();
   } catch (err) {
@@ -226,24 +228,32 @@ async function setEnabled(id, enabled, input) {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ enabled }),
     });
-    toast(`${id} 을(를) ${enabled ? '켰습니다' : '껐습니다'}. Claude Code 를 다시 시작하면 반영됩니다.`);
-    await loadList();
-    await selectPlugin(id);
   } catch (err) {
     input.checked = !enabled;
     input.disabled = false;
     toast(err.message, true);
+    return;
+  }
+  toast(`${id} 을(를) ${enabled ? '켰습니다' : '껐습니다'}. Claude Code 를 다시 시작하면 반영됩니다.`);
+  try {
+    await loadList();
+    await selectPlugin(id);
+  } catch {
+    toast('저장은 완료됐지만 화면 새로고침에 실패했습니다. 페이지를 새로고침하세요.', true);
   }
 }
 
 let searchTimer;
+let searchSeq = 0;
 function onGlobalSearch(e) {
   clearTimeout(searchTimer);
   const q = e.target.value.trim();
+  const seq = ++searchSeq;
   searchTimer = setTimeout(async () => {
     if (!q) return state.detail ? renderDetail() : undefined;
     try {
       const results = await api(`/api/search?q=${encodeURIComponent(q)}`);
+      if (seq !== searchSeq) return; // 더 최근 검색이 있으면 이전 결과는 버린다.
       $('content').replaceChildren(el('div', { class: 'card' }, [
         el('h3', { text: `"${q}" 검색 결과 ${results.length}건` }),
         results.length === 0 ? el('p', { class: 'muted', text: '일치하는 기능이 없습니다.' }) : null,

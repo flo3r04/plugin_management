@@ -31,6 +31,14 @@ test('중첩 맵은 무시하고 최상위 키만 남긴다', () => {
   assert.equal(fm.origin, undefined);
 });
 
+test('닫는 --- 뒤 공백을 허용한다', () => {
+  assert.equal(parseFrontmatter('---\nname: x\n---  \nbody').name, 'x');
+});
+
+test('YAML 목록 값은 쉼표로 이어 붙인다', () => {
+  assert.equal(parseFrontmatter('---\ntools:\n  - Read\n  - "Write"\n---').tools, 'Read, Write');
+});
+
 test('프런트매터가 없거나 닫히지 않으면 빈 객체', () => {
   assert.deepEqual(parseFrontmatter('# title'), {});
   assert.deepEqual(parseFrontmatter('---\nname: x\n'), {});

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { createFixture } from './helpers.js';
 import { readRegistry, readSettings, readMarketplaces } from '../src/registry.js';
 import { resolveConfigDir } from '../src/config.js';
+import { MAX_JSON_BYTES } from '../src/json-file.js';
 
 test('resolveConfigDir 는 CLAUDE_CONFIG_DIR 을 우선 사용한다', () => {
   assert.equal(resolveConfigDir({ CLAUDE_CONFIG_DIR: '/x/y' }, '/home/u'), '/x/y');
@@ -58,6 +59,36 @@ test('알 수 없는 레지스트리 버전은 경고를 남긴다', () => {
   try {
     writeFileSync(join(fx.root, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 9, plugins: {} }));
     assert.match(readRegistry(fx.root).warnings[0], /버전/);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('여러 범위에 설치되면 user 범위를 대표로 고르고, 잘못된 id 는 건너뛴다', () => {
+  const fx = createFixture();
+  try {
+    writeFileSync(join(fx.root, 'plugins', 'installed_plugins.json'), JSON.stringify({
+      version: 2,
+      plugins: {
+        'multi@m': [{ scope: 'project', installPath: '/p', projectPath: '/proj' }, { scope: 'user', installPath: '/u' }],
+        'bad;rm -rf@m': [{ scope: 'user', installPath: '/x' }],
+      },
+    }));
+    const { plugins, warnings } = readRegistry(fx.root);
+    assert.deepEqual(plugins.map((p) => [p.id, p.scope, p.installPath]), [['multi@m', 'user', '/u']]);
+    assert.match(warnings[0], /건너뛰었/);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('너무 큰 JSON 파일은 읽지 않는다', () => {
+  const fx = createFixture();
+  try {
+    writeFileSync(join(fx.root, 'plugins', 'installed_plugins.json'), `{"version":2,"plugins":{},"pad":"${'x'.repeat(MAX_JSON_BYTES)}"}`);
+    const { plugins, warnings } = readRegistry(fx.root);
+    assert.deepEqual(plugins, []);
+    assert.match(warnings[0], /너무 큽니다/);
   } finally {
     fx.cleanup();
   }

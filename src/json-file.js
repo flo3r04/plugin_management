@@ -1,13 +1,19 @@
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, statSync } from 'node:fs';
+
+/** 플러그인이 비정상적으로 큰 JSON 을 넣어 서버를 멈추게 하지 못하도록 제한한다. */
+export const MAX_JSON_BYTES = 2 * 1024 * 1024;
 
 /**
- * JSON 파일을 읽는다. 파일이 없으면 { exists: false }, 깨졌으면 error 를 채워 돌려준다.
+ * JSON 파일을 읽는다. 파일이 없으면 { exists: false }, 깨졌거나 너무 크면 error 를 채워 돌려준다.
  * @param {string} path
  * @returns {{ exists: boolean, data: unknown, error: string | null }}
  */
 export function readJsonFile(path) {
   if (!existsSync(path)) return { exists: false, data: null, error: null };
   try {
+    if (statSync(path).size > MAX_JSON_BYTES) {
+      return { exists: true, data: null, error: `파일이 너무 큽니다(최대 ${MAX_JSON_BYTES / 1024 / 1024}MB).` };
+    }
     const text = readFileSync(path, 'utf8').replace(/^﻿/, '');
     return { exists: true, data: JSON.parse(text), error: null };
   } catch (err) {

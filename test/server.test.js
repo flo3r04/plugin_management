@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createFixture } from './helpers.js';
 import { createAppServer } from '../src/server.js';
@@ -88,6 +88,19 @@ test('토글 보안 검사', async () => {
   assert.equal((await toggle('demo@market', { enabled: 'yes' })).status, 400);
   assert.equal((await toggle('ghost@market', { enabled: true })).status, 404);
   assert.equal((await toggle('demo@market', 'x'.repeat(20_000))).status, 413);
+});
+
+test('settings.json 이 깨져 있으면 409 로 알리고 파일을 건드리지 않는다', async () => {
+  const path = join(fx.root, 'settings.json');
+  const original = readFileSync(path, 'utf8');
+  writeFileSync(path, '{broken');
+  try {
+    const res = await toggle('demo@market', { enabled: false });
+    assert.equal(res.status, 409);
+    assert.equal(readFileSync(path, 'utf8'), '{broken');
+  } finally {
+    writeFileSync(path, original);
+  }
 });
 
 test('Host 헤더가 다르면 거부한다 (DNS rebinding 방지)', async () => {

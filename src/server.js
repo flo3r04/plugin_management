@@ -35,14 +35,29 @@ const decodeId = (raw) => {
   }
 };
 
+/** 본문을 읽는다. 한도를 넘으면 더 읽지 않고 null 을 돌려준다. */
 const readBody = (req) => new Promise((resolve, reject) => {
+  if (Number(req.headers['content-length'] ?? 0) > MAX_BODY_BYTES) {
+    req.resume();
+    resolve(null);
+    return;
+  }
   const chunks = [];
   let size = 0;
+  let settled = false;
   req.on('data', (chunk) => {
     size += chunk.length;
-    if (size <= MAX_BODY_BYTES) chunks.push(chunk);
+    if (size > MAX_BODY_BYTES && !settled) {
+      settled = true;
+      req.pause();
+      resolve(null);
+    } else if (!settled) {
+      chunks.push(chunk);
+    }
   });
-  req.on('end', () => resolve(size > MAX_BODY_BYTES ? null : Buffer.concat(chunks).toString('utf8')));
+  req.on('end', () => {
+    if (!settled) resolve(Buffer.concat(chunks).toString('utf8'));
+  });
   req.on('error', reject);
 });
 

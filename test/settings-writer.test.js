@@ -76,7 +76,7 @@ test(`백업은 최근 ${MAX_BACKUPS}개만 남긴다`, () => {
       setPluginEnabled(fx.root, 'demo@market', i % 2 === 0, { now: () => 1_000 + i });
     }
     assert.equal(backups(fx.root).length, MAX_BACKUPS);
-    assert.ok(!existsSync(join(fx.root, 'settings.json.tmp')));
+    assert.deepEqual(readdirSync(fx.root).filter((f) => f.endsWith('.tmp')), []);
   } finally {
     fx.cleanup();
   }
