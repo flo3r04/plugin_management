@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { createFixture } from './helpers.js';
+import { createFixture, writeFixture } from './helpers.js';
 import { readRegistry, readSettings, readMarketplaces } from '../src/registry.js';
 import { resolveConfigDir } from '../src/config.js';
 import { MAX_JSON_BYTES } from '../src/json-file.js';
@@ -115,6 +115,66 @@ test('마켓플레이스 목록을 읽는다', () => {
     assert.deepEqual(readMarketplaces(fx.root), [
       { name: 'market', source: 'https://example.com/market.git', lastUpdated: '2026-01-01T00:00:00.000Z' },
     ]);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+/** claude.ai 계정에서 동기화된 플러그인(plugins/synced/<버킷>/<이름>/) 픽스처 */
+const writeSynced = (root, entries) => {
+  const bucket = join(root, 'plugins', 'synced', 'bucket-1');
+  writeFixture(join(bucket, 'manifest.json'), { lastUpdated: 1, plugins: entries.map((e) => e.entry) });
+  for (const e of entries) {
+    if (e.pluginJson) writeFixture(join(bucket, e.entry.name, '.claude-plugin', 'plugin.json'), e.pluginJson);
+  }
+  return bucket;
+};
+
+test('계정 동기화 플러그인도 synced 범위로 읽는다', () => {
+  const fx = createFixture();
+  try {
+    const bucket = writeSynced(fx.root, [{
+      entry: { name: 'efe1538b-uuid', version: '0001', updatedAt: '2026-10-15T00:00:00Z', marketplaceName: 'anthropic-plugin-directory' },
+      pluginJson: { name: 'slop-patterns', version: '1.0.1' },
+    }]);
+    const { plugins, warnings } = readRegistry(fx.root);
+    assert.deepEqual(warnings, []);
+    const synced = plugins.find((p) => p.id === 'slop-patterns@anthropic-plugin-directory');
+    assert.ok(synced, '동기화 플러그인이 목록에 있어야 한다');
+    assert.equal(synced.scope, 'synced');
+    assert.equal(synced.name, 'slop-patterns');
+    assert.equal(synced.marketplace, 'anthropic-plugin-directory');
+    assert.equal(synced.version, '1.0.1');
+    assert.equal(synced.installPath, join(bucket, 'efe1538b-uuid'));
+    assert.equal(synced.lastUpdated, '2026-10-15T00:00:00Z');
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('동기화 목록의 위험한 폴더 이름·매니페스트 없는 항목은 건너뛰고, 같은 id 는 직접 설치가 우선', () => {
+  const fx = createFixture();
+  try {
+    writeSynced(fx.root, [
+      { entry: { name: '../../evil', marketplaceName: 'm' }, pluginJson: null },
+      { entry: { name: 'no-manifest', marketplaceName: 'm' }, pluginJson: null },
+      { entry: { name: 'dup', marketplaceName: 'market' }, pluginJson: { name: 'demo', version: '9.9.9' } },
+    ]);
+    const { plugins } = readRegistry(fx.root);
+    assert.deepEqual(plugins.map((p) => p.id), ['demo@market', 'off@market']);
+    assert.equal(plugins[0].scope, 'user');
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('installed_plugins.json 이 없어도 동기화 플러그인은 보인다', () => {
+  const fx = createFixture();
+  try {
+    rmSync(join(fx.root, 'plugins', 'installed_plugins.json'));
+    writeSynced(fx.root, [{ entry: { name: 'x', marketplaceName: 'dir' }, pluginJson: { name: 'only' } }]);
+    const { plugins } = readRegistry(fx.root);
+    assert.deepEqual(plugins.map((p) => [p.id, p.scope]), [['only@dir', 'synced']]);
   } finally {
     fx.cleanup();
   }
