@@ -10,8 +10,8 @@
   "scripts": {
     "start": "node bin/start.js --open",
     "serve": "node bin/start.js",
-    "test": "node --test",
-    "test:coverage": "node --test --experimental-test-coverage"
+    "test": "node --test \"test/*.test.js\"",
+    "test:coverage": "node --test --experimental-test-coverage \"test/*.test.js\""
   },
   "engines": {
     "node": ">=20"

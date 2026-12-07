@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createFixture } from './helpers.js';
 import { createAppServer } from '../src/server.js';
+import { fakeTranslateRunner } from './translation-jobs.test.js';
 
 let fx;
 let server;
@@ -12,7 +13,7 @@ let origin;
 
 before(async () => {
   fx = createFixture();
-  server = createAppServer({ configDir: fx.root });
+  server = createAppServer({ configDir: fx.root, dataDir: join(fx.root, 'app-data'), runner: fakeTranslateRunner() });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   base = `http://127.0.0.1:${port}`;
@@ -88,6 +89,43 @@ test('토글 보안 검사', async () => {
   assert.equal((await toggle('demo@market', { enabled: 'yes' })).status, 400);
   assert.equal((await toggle('ghost@market', { enabled: true })).status, 404);
   assert.equal((await toggle('demo@market', 'x'.repeat(20_000))).status, 413);
+});
+
+test('번역 전에도 한국어 카테고리와 훅 설명을 준다', async () => {
+  const { body } = await getJson('/api/plugins/demo%40market');
+  assert.equal(body.data.agents[0].category, '계획·설계');
+  assert.equal(body.data.agents[0].summaryKo, null);
+  assert.match(body.data.hooks[0].eventKo, /도구/);
+  assert.deepEqual(body.data.translation, { available: false, overview: [], generatedAt: null, job: { status: 'idle', done: 0, total: 0, error: null } });
+});
+
+test('번역을 시작하면 한국어 요약과 개요가 붙고 한국어로 검색된다', async () => {
+  const start = await fetch(`${base}/api/plugins/demo%40market/translate`, {
+    method: 'POST', headers: { 'content-type': 'application/json', origin }, body: '{}',
+  });
+  assert.equal(start.status, 202);
+  assert.equal((await start.json()).data.total, 5); // agent 1 + skill 2 + command 1 + mcp 1
+  let job;
+  for (let i = 0; i < 50; i += 1) {
+    job = (await getJson('/api/plugins/demo%40market/translate')).body.data;
+    if (job.status !== 'running') break;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  assert.equal(job.status, 'done');
+  const { body } = await getJson('/api/plugins/demo%40market');
+  assert.equal(body.data.agents[0].summaryKo, '한국어: planner');
+  assert.equal(body.data.translation.available, true);
+  assert.deepEqual(body.data.translation.overview, ['쉬운 개요 1', '쉬운 개요 2']);
+  const search = (await getJson(`/api/search?q=${encodeURIComponent('한국어: tdd')}`)).body.data;
+  assert.deepEqual(search.map((r) => r.name), ['tdd']);
+  assert.equal(search[0].summaryKo, '한국어: tdd');
+});
+
+test('번역 요청도 Origin·Content-Type 검사를 거친다', async () => {
+  const url = `${base}/api/plugins/demo%40market/translate`;
+  assert.equal((await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'http://evil' }, body: '{}' })).status, 403);
+  assert.equal((await fetch(url, { method: 'POST', headers: { 'content-type': 'text/plain', origin }, body: '{}' })).status, 415);
+  assert.equal((await fetch(`${base}/api/plugins/ghost%40x/translate`, { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: '{}' })).status, 404);
 });
 
 test('settings.json 이 깨져 있으면 409 로 알리고 파일을 건드리지 않는다', async () => {
