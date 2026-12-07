@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, rmSync } from 'node:fs';
+import { writeFileSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { createFixture, writeFixture } from './helpers.js';
 import { readRegistry, readSettings, readMarketplaces } from '../src/registry.js';
@@ -175,6 +175,24 @@ test('installed_plugins.json 이 없어도 동기화 플러그인은 보인다',
     writeSynced(fx.root, [{ entry: { name: 'x', marketplaceName: 'dir' }, pluginJson: { name: 'only' } }]);
     const { plugins } = readRegistry(fx.root);
     assert.deepEqual(plugins.map((p) => [p.id, p.scope]), [['only@dir', 'synced']]);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('동기화 목록의 플러그인 폴더가 링크(심볼릭 링크·정션)면 건너뛴다', (t) => {
+  const fx = createFixture();
+  try {
+    const target = join(fx.root, 'elsewhere');
+    writeFixture(join(target, '.claude-plugin', 'plugin.json'), { name: 'linked' });
+    const bucket = writeSynced(fx.root, [{ entry: { name: 'link', marketplaceName: 'dir' }, pluginJson: null }]);
+    try {
+      symlinkSync(target, join(bucket, 'link'), 'junction');
+    } catch {
+      t.skip('이 환경에서는 링크를 만들 수 없습니다.');
+      return;
+    }
+    assert.equal(readRegistry(fx.root).plugins.some((p) => p.id === 'linked@dir'), false);
   } finally {
     fx.cleanup();
   }

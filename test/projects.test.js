@@ -31,7 +31,7 @@ const withProjects = (fn) => {
       [slash(scratch)]: {},
     },
   });
-  const ctx = { configDir: fx.root, claudeJsonPath };
+  const ctx = { configDir: fx.root, claudeJsonPath, dataDir: join(fx.root, 'app-data') };
   try {
     return fn({ fx, ctx, projA, scratch, claudeJsonPath });
   } finally {
@@ -90,7 +90,10 @@ test('켜기/끄기/기본값 따름은 그 폴더의 settings.local.json 만 �
   assert.equal(result.effective, true, '기본값 따름이면 사용자 설정(켜짐)을 따른다');
   assert.deepEqual(readLocal(projA), { enabledPlugins: { 'off@market': true }, permissions: { allow: ['Bash(ls)'] } });
   assert.deepEqual([readFileSync(userSettings, 'utf8'), readFileSync(sharedSettings, 'utf8')], before);
-  assert.ok(readdirSync(join(projA, '.claude')).some((f) => f.startsWith('settings.local.json.bak-')), '바꾸기 전 백업을 남긴다');
+  // 백업은 사용자 프로젝트(git 저장소일 수 있음)가 아니라 앱 data 폴더에 남긴다.
+  assert.deepEqual(readdirSync(join(projA, '.claude')).sort(), ['settings.json', 'settings.local.json']);
+  const backups = readdirSync(join(ctx.dataDir, 'backups', 'folders'));
+  assert.ok(backups.length >= 2 && backups.every((f) => /^[0-9a-f]{16}-settings\.local\.json\.bak-\d+$/.test(f)), backups.join(', '));
 }));
 
 test('로컬 설정 파일이 없을 때 기본값 따름은 파일을 만들지 않는다', () => withProjects(({ ctx, projA }) => {
@@ -116,4 +119,19 @@ test('깨진 settings.local.json 은 덮어쓰지 않고 409', () => withProject
   assert.throws(() => setFolderPluginState(ctx, projA, 'demo@market', 'on'), (err) => err.status === 409);
   assert.equal(readFileSync(localFile(projA), 'utf8'), '{broken');
   assert.equal(getFolderPluginStates(ctx, projA).warnings.length, 1);
+}));
+
+test('.claude.json 의 상대 경로·네트워크(UNC) 경로 키는 무시하고, 깨진 파일 경고에 원문 조각을 넣지 않는다', () => withProjects(({ ctx, claudeJsonPath, projA }) => {
+  writeFixture(claudeJsonPath, { projects: { 'relative/dir': {}, '\\evil-host\share': {}, '//evil-host/share': {}, [slash(projA)]: {} } });
+  assert.deepEqual(listFolders(ctx).folders.map((f) => f.path), [projA]);
+
+  writeFileSync(claudeJsonPath, '{"oauthAccount":{"token":"SECRET-TOKEN-123"}, oops');
+  const { warnings } = listFolders(ctx);
+  assert.equal(warnings.length, 1);
+  assert.doesNotMatch(warnings[0], /SECRET|oauth/i);
+
+  writeFixture(claudeJsonPath, { projects: { [slash(projA)]: {} } });
+  writeFixture(localFile(projA), '{"apiKey":"SECRET-LOCAL", broken');
+  assert.throws(() => setFolderPluginState(ctx, projA, 'demo@market', 'on'), (err) => err.status === 409 && !/SECRET/.test(err.message));
+  assert.doesNotMatch(getFolderPluginStates(ctx, projA).warnings.join(' '), /SECRET/);
 }));
