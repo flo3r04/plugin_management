@@ -20,6 +20,17 @@
 
 Node.js 20 이상이 필요합니다. 외부 패키지를 설치할 필요가 없습니다.
 
+### 가장 쉬운 방법 (더블클릭)
+
+| 파일 | 하는 일 |
+| --- | --- |
+| `플러그인 관리 앱 실행.cmd` | 앱을 켜고 브라우저를 엽니다. 켜기/끄기·번역까지 모든 기능 사용 가능. 이미 켜져 있으면 브라우저만 엽니다. |
+| `플러그인 관리.html` | 서버 없이 바로 열리는 **읽기 전용** 화면(목록·한국어 요약·장점·켜고 끄는 법). 앱을 실행하거나, 켜기/끄기·번역이 끝날 때마다 자동으로 최신화됩니다. `npm run export` 로 직접 만들 수도 있습니다. |
+
+> `플러그인 관리.html` 에는 내 PC의 설치 경로가 들어가므로 git 에는 올리지 않습니다(.gitignore).
+
+### 터미널에서
+
 ```powershell
 npm start
 ```
@@ -76,6 +87,9 @@ src/categorize.js       한국어 카테고리·훅 이벤트 설명
 src/translator.js       번역 프롬프트·응답 검증·claude CLI 실행
 src/translation-store.js 번역 결과 저장/읽기
 src/translation-jobs.js 백그라운드 번역 작업·진행률
+src/snapshot.js         서버 없이 여는 단일 HTML(플러그인 관리.html) 생성
+bin/export.js           플러그인 관리.html 만들기 (npm run export)
+public/static-api.js    HTML 파일 모드에서 스냅샷으로 API 흉내
 src/security.js         보안 헤더·Origin/Host 검사
 src/server.js           HTTP 서버와 API 라우팅
 public/                 한국어 UI (HTML/CSS/JS)
