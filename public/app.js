@@ -1,12 +1,13 @@
 // 플러그인 관리 앱 프런트엔드. 플러그인 텍스트는 신뢰할 수 없으므로 textContent 로만 렌더링한다.
 import { featuresTab, stopFeaturePolling } from './features.js';
 import { readSnapshot, createStaticApi, STATIC_MODE_MESSAGE } from './static-api.js';
+import { folderListItems, showFolder, cancelFolderView } from './projects.js';
 
 /** "플러그인 관리.html" 로 열었으면 파일 안의 스냅샷을 쓰고, 아니면 로컬 서버 API 를 쓴다. */
 const SNAPSHOT = readSnapshot();
 const READ_ONLY = SNAPSHOT !== null;
 
-const state = { plugins: [], selectedId: null, detail: null, tab: 'overview' };
+const state = { plugins: [], selectedId: null, detail: null, tab: 'overview', folders: [], selectedFolder: null };
 const $ = (id) => document.getElementById(id);
 
 /** 안전한 DOM 생성 헬퍼: 문자열 자식은 텍스트 노드가 된다. */
@@ -62,6 +63,7 @@ function renderSidebar(data) {
   const list = $('plugin-list');
   list.replaceChildren(...data.plugins.map((p) => el('li', {}, el('button', {
     class: 'plugin-item',
+    'data-id': p.id,
     'aria-current': String(p.id === state.selectedId),
     onclick: () => selectPlugin(p.id),
   }, [
@@ -188,9 +190,21 @@ async function loadList() {
   return data;
 }
 
+/** 화면을 바꿀 때 대기 중인 검색 결과가 새 화면을 덮지 않게 한다. */
+function cancelPendingSearch() {
+  clearTimeout(searchTimer);
+  searchSeq += 1;
+}
+
 async function selectPlugin(id) {
   stopFeaturePolling();
+  cancelPendingSearch();
+  cancelFolderView();
   state.selectedId = id;
+  if (state.selectedFolder !== null) {
+    state.selectedFolder = null;
+    renderFolders();
+  }
   $('global-search').value = '';
   try {
     const detail = await api(`/api/plugins/${encodeURIComponent(id)}`);
@@ -204,8 +218,8 @@ async function selectPlugin(id) {
 }
 
 function renderSidebarSelection() {
-  document.querySelectorAll('.plugin-item').forEach((btn, i) => {
-    btn.setAttribute('aria-current', String(state.plugins[i]?.id === state.selectedId));
+  document.querySelectorAll('#plugin-list .plugin-item').forEach((btn) => {
+    btn.setAttribute('aria-current', String(btn.dataset.id === state.selectedId));
   });
 }
 
@@ -232,6 +246,43 @@ async function setEnabled(id, enabled, input) {
   }
 }
 
+// ---------- 폴더별 켜기/끄기 ----------
+
+function renderFolders() {
+  $('folder-list').replaceChildren(...folderListItems(state.folders, { el, selectedPath: state.selectedFolder, onSelect: selectFolder }));
+}
+
+async function loadFolders() {
+  try {
+    const data = await api('/api/projects');
+    state.folders = data.folders;
+    renderFolders();
+    data.warnings.forEach((w) => toast(w, true));
+  } catch (err) {
+    $('folder-list').replaceChildren(el('li', { class: 'muted', text: `폴더 목록을 불러오지 못했습니다: ${err.message}` }));
+  }
+}
+
+async function selectFolder(path) {
+  stopFeaturePolling();
+  cancelPendingSearch();
+  state.selectedId = null;
+  state.detail = null;
+  state.selectedFolder = path;
+  $('global-search').value = '';
+  renderSidebarSelection();
+  renderFolders();
+  await showFolder(path, {
+    el,
+    api,
+    toast,
+    readOnly: READ_ONLY,
+    readOnlyMessage: STATIC_MODE_MESSAGE,
+    render: (nodes) => $('content').replaceChildren(...nodes),
+    onSaved: loadFolders,
+  });
+}
+
 let searchTimer;
 let searchSeq = 0;
 function onGlobalSearch(e) {
@@ -239,7 +290,11 @@ function onGlobalSearch(e) {
   const q = e.target.value.trim();
   const seq = ++searchSeq;
   searchTimer = setTimeout(async () => {
-    if (!q) return state.detail ? renderDetail() : undefined;
+    if (!q) {
+      if (state.selectedFolder !== null) return selectFolder(state.selectedFolder);
+      return state.detail ? renderDetail() : undefined;
+    }
+    cancelFolderView();
     try {
       const results = await api(`/api/search?q=${encodeURIComponent(q)}`);
       if (seq !== searchSeq) return; // 더 최근 검색이 있으면 이전 결과는 버린다.
@@ -263,6 +318,7 @@ function onGlobalSearch(e) {
 
 async function init() {
   $('global-search').addEventListener('input', onGlobalSearch);
+  loadFolders();
   try {
     const data = await loadList();
     if (data.plugins.length > 0) await selectPlugin(data.plugins[0].id);

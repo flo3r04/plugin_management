@@ -160,3 +160,20 @@ details.original summary { font-size: 12px; color: var(--muted); cursor: pointer
   background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: var(--radius); box-shadow: 0 6px 20px rgb(0 0 0 / .2);
 }
 .toast.error { background: #c0392b; color: #fff; }
+
+/* ---------- 폴더별 켜기/끄기 ---------- */
+.sidebar-note { font-size: 12px; margin: -4px 0 8px; }
+.folder-item .meta { overflow-wrap: anywhere; }
+.folder-item .row { justify-content: flex-start; }
+.folder-item .row .name { margin-right: auto; }
+.folder-plugin .row-title { justify-content: flex-start; }
+.folder-plugin .row-title .title { margin-right: auto; }
+.segmented { display: inline-flex; margin-top: 8px; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.segment {
+  font: inherit; font-size: 13px; padding: 6px 12px; border: 0; border-right: 1px solid var(--border);
+  background: var(--panel); color: var(--text); cursor: pointer;
+}
+.segment:last-child { border-right: 0; }
+.segment[aria-pressed="true"] { background: var(--accent); color: #fff; font-weight: 600; }
+.segment:disabled { cursor: not-allowed; opacity: 0.6; }
+.segment:not(:disabled):not([aria-pressed="true"]):hover { background: var(--accent-soft); }

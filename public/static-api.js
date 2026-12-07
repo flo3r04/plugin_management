@@ -41,6 +41,13 @@ export function createStaticApi(snapshot) {
       return { ...snapshot.list, warnings: [note, ...snapshot.list.warnings] };
     }
     if (url.pathname === '/api/search') return searchSnapshot(snapshot, url.searchParams.get('q') ?? '');
+    const projects = snapshot.projects ?? { folders: [], warnings: [], states: {} };
+    if (url.pathname === '/api/projects') return { folders: projects.folders, warnings: projects.warnings };
+    if (url.pathname === '/api/projects/plugins') {
+      const key = url.searchParams.get('path') ?? '';
+      if (!Object.hasOwn(projects.states, key)) throw new Error('스냅샷에 없는 폴더입니다.');
+      return projects.states[key];
+    }
     const match = url.pathname.match(/^\/api\/plugins\/([^/]+)(\/translate)?$/);
     const detail = match && snapshot.details[decodeURIComponent(match[1])];
     if (!detail) throw new Error('스냅샷에 없는 플러그인입니다.');
