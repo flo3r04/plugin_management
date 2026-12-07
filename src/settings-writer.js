@@ -1,4 +1,4 @@
-import { writeFileSync, renameSync, copyFileSync, readdirSync, rmSync, existsSync, statSync, chmodSync } from 'node:fs';
+import { writeFileSync, renameSync, copyFileSync, readdirSync, rmSync, existsSync, statSync, chmodSync, mkdirSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
 import { configPaths } from './config.js';
 import { readJsonFile, isPlainObject } from './json-file.js';
@@ -49,8 +49,38 @@ const atomicWrite = (path, text) => {
 };
 
 /**
- * settings.json 의 enabledPlugins[id] 만 바꾼다. 다른 키는 그대로 두고,
- * 바꾸기 전에 백업을 만든 뒤 임시 파일 + rename 으로 원자적으로 저장한다.
+ * JSON 설정 파일을 안전하게 고친다: 쓰기 직전에 다시 읽고(그사이 Claude Code 가 바꾼 내용 보존),
+ * 깨져 있으면 덮어쓰지 않으며, 백업(최근 MAX_BACKUPS 개)을 만든 뒤 임시 파일 + rename 으로 저장한다.
+ * @param {string} path
+ * @param {(current: Record<string, any>, exists: boolean) => Record<string, any> | null} update 새 내용(원본은 바꾸지 않음). null 이면 저장하지 않는다.
+ * @param {{ now?: () => number }} [options]
+ * @returns {{ written: boolean, backupPath: string | null }}
+ */
+export function updateJsonFile(path, update, options = {}) {
+  const now = options.now ?? Date.now;
+  const current = readJsonFile(path);
+  if (current.exists && (current.error || !isPlainObject(current.data))) {
+    throw new SettingsInvalidError(`${basename(path)} 을 해석할 수 없어 변경하지 않았습니다: ${current.error ?? '형식 오류'}`);
+  }
+  const next = update(current.exists ? current.data : {}, current.exists);
+  if (next === null) return { written: false, backupPath: null };
+
+  let backupPath = null;
+  if (current.exists) {
+    backupPath = `${path}.bak-${String(now()).padStart(15, '0')}`;
+    copyFileSync(path, backupPath);
+    chmodSync(backupPath, PRIVATE_FILE_MODE); // 설정 파일에는 토큰이 있을 수 있다.
+  }
+  mkdirSync(dirname(path), { recursive: true });
+  atomicWrite(path, `${JSON.stringify(next, null, 2)}\n`);
+  if (existsSync(dirname(path))) pruneBackups(path);
+  return { written: true, backupPath };
+}
+
+const enabledPluginsOf = (settings) => (isPlainObject(settings.enabledPlugins) ? settings.enabledPlugins : {});
+
+/**
+ * settings.json 의 enabledPlugins[id] 만 바꾼다. 다른 키는 그대로 둔다.
  * @param {string} configDir
  * @param {string} id
  * @param {boolean} enabled
@@ -59,27 +89,31 @@ const atomicWrite = (path, text) => {
  */
 export function setPluginEnabled(configDir, id, enabled, options = {}) {
   if (typeof enabled !== 'boolean') throw new TypeError('enabled 는 true/false 여야 합니다.');
-  const now = options.now ?? Date.now;
-  const settingsPath = configPaths(configDir).settings;
-
-  // 쓰기 직전에 다시 읽어 Claude Code 가 그사이 바꾼 내용을 덮어쓰지 않는다.
-  const current = readJsonFile(settingsPath);
-  if (current.exists && (current.error || !isPlainObject(current.data))) {
-    throw new SettingsInvalidError(`settings.json 을 해석할 수 없어 변경하지 않았습니다: ${current.error ?? '형식 오류'}`);
-  }
-  const base = current.exists ? current.data : {};
-  const next = {
+  const { backupPath } = updateJsonFile(configPaths(configDir).settings, (base) => ({
     ...base,
-    enabledPlugins: { ...(isPlainObject(base.enabledPlugins) ? base.enabledPlugins : {}), [id]: enabled },
-  };
-
-  let backupPath = null;
-  if (current.exists) {
-    backupPath = `${settingsPath}.bak-${String(now()).padStart(15, '0')}`;
-    copyFileSync(settingsPath, backupPath);
-    chmodSync(backupPath, PRIVATE_FILE_MODE); // settings.json 에는 토큰이 있을 수 있다.
-  }
-  atomicWrite(settingsPath, `${JSON.stringify(next, null, 2)}\n`);
-  if (existsSync(dirname(settingsPath))) pruneBackups(settingsPath);
+    enabledPlugins: { ...enabledPluginsOf(base), [id]: enabled },
+  }), options);
   return { id, enabled, backupPath };
+}
+
+/** 폴더별 상태: inherit = 상위 설정(프로젝트 공유·사용자)을 따름 */
+export const FOLDER_STATES = Object.freeze(['inherit', 'on', 'off']);
+
+/**
+ * 폴더 전용 설정(<폴더>/.claude/settings.local.json)의 enabledPlugins[id] 를 바꾼다.
+ * inherit 이면 키를 지운다. 파일이 없는데 inherit 이면 아무것도 만들지 않는다.
+ * @param {string} localSettingsPath
+ * @param {string} id
+ * @param {'inherit' | 'on' | 'off'} state
+ * @param {{ now?: () => number }} [options]
+ * @returns {{ backupPath: string | null }}
+ */
+export function setLocalPluginState(localSettingsPath, id, state, options = {}) {
+  if (!FOLDER_STATES.includes(state)) throw new TypeError('state 는 inherit/on/off 중 하나여야 합니다.');
+  const { backupPath } = updateJsonFile(localSettingsPath, (base, exists) => {
+    const { [id]: _removed, ...rest } = enabledPluginsOf(base);
+    if (state === 'inherit') return exists && Object.hasOwn(enabledPluginsOf(base), id) ? { ...base, enabledPlugins: rest } : null;
+    return { ...base, enabledPlugins: { ...rest, [id]: state === 'on' } };
+  }, options);
+  return { backupPath };
 }
