@@ -42,6 +42,11 @@ test('normalizeItemResults 는 요청한 키만, 안전한 값만 남긴다', ()
   assert.equal(out['agent:b'].category, null);
 });
 
+test('모델이 key 의 접두어(kind:)를 빼고 답해도 이름으로 찾아 쓴다', () => {
+  const raw = { planner: { summary: '계획을 세워 줍니다.', category: '계획·설계' } };
+  assert.deepEqual(normalizeItemResults(raw, ['agent:planner']), { 'agent:planner': { summary: '계획을 세워 줍니다.', category: '계획·설계' } });
+});
+
 test('normalizeOverview 는 최대 6개의 문자열만 남긴다', () => {
   assert.deepEqual(normalizeOverview({ overview: ['a', 1, ' b ', 'c', 'd', 'e', 'f', 'g'] }), ['a', 'b', 'c', 'd', 'e', 'f']);
   assert.deepEqual(normalizeOverview({}), []);

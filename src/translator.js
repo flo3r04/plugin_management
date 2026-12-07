@@ -34,7 +34,7 @@ export function buildItemsPrompt(items) {
   return [
     'Claude Code 플러그인 기능 목록을 한국어로 쉽게 요약하는 작업입니다.',
     RULES_TEXT,
-    '출력 형식: {"<key>": {"summary": "한국어 요약", "category": "카테고리"}, ...} — 입력의 모든 key 를 포함하세요.',
+    '출력 형식: {"<key>": {"summary": "한국어 요약", "category": "카테고리"}, ...} — 입력의 모든 key 를 "skill:이름" 처럼 접두어까지 그대로 쓰세요.',
     '<items>',
     JSON.stringify(items),
     '</items>',
@@ -78,11 +78,14 @@ export function parseModelJson(text) {
  * @returns {Record<string, {summary: string, category: string | null}>}
  */
 export function normalizeItemResults(raw, keys) {
+  // 모델이 "skill:abc" 대신 "abc" 처럼 접두어를 빼고 답하는 경우가 있어 이름으로도 찾는다.
+  const lookup = (key) => raw?.[key] ?? raw?.[key.slice(key.indexOf(':') + 1)];
   const entries = keys
-    .filter((key) => typeof raw?.[key]?.summary === 'string' && raw[key].summary.trim())
-    .map((key) => [key, {
-      summary: raw[key].summary.trim().slice(0, MAX_SUMMARY_LENGTH),
-      category: CATEGORIES.includes(raw[key].category) ? raw[key].category : null,
+    .map((key) => [key, lookup(key)])
+    .filter(([, value]) => typeof value?.summary === 'string' && value.summary.trim())
+    .map(([key, value]) => [key, {
+      summary: value.summary.trim().slice(0, MAX_SUMMARY_LENGTH),
+      category: CATEGORIES.includes(value.category) ? value.category : null,
     }]);
   return Object.fromEntries(entries);
 }
