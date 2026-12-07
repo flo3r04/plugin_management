@@ -1,5 +1,5 @@
-import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
-import { join, basename, extname } from 'node:path';
+import { readdirSync, readFileSync, existsSync, statSync, lstatSync } from 'node:fs';
+import { join, basename, extname, resolve, relative, isAbsolute } from 'node:path';
 import { parseFrontmatter } from './frontmatter.js';
 import { readJsonFile, isPlainObject } from './json-file.js';
 
@@ -27,31 +27,69 @@ const readFrontmatter = (file) => {
   }
 };
 
-const scanAgents = (root) => listDir(join(root, 'agents'))
-  .filter((e) => e.isFile() && extname(e.name) === '.md')
-  .map((e) => {
-    const fm = readFrontmatter(join(root, 'agents', e.name));
+const kindOf = (path) => {
+  try {
+    const st = lstatSync(path);
+    if (st.isSymbolicLink()) return 'link';
+    return st.isDirectory() ? 'dir' : 'file';
+  } catch {
+    return 'none';
+  }
+};
+
+/** 매니페스트 경로(문자열 또는 배열)를 플러그인 폴더 안쪽 절대 경로로 바꾼다. 밖을 가리키면 버린다. */
+const manifestPaths = (root, value) => (Array.isArray(value) ? value : [value])
+  .filter((p) => typeof p === 'string' && p.trim())
+  .map((p) => resolve(root, p))
+  .filter((abs) => {
+    const rel = relative(root, abs);
+    return !rel.startsWith('..') && !isAbsolute(rel);
+  });
+
+/** 기본 폴더 + 매니페스트가 추가로 지정한 경로 */
+const sourcesFor = (root, defaultDir, manifestValue) => [...new Set([join(root, defaultDir), ...manifestPaths(root, manifestValue)])];
+
+/** 경로가 .md 파일이면 그 파일, 폴더면 안의 .md 파일들 */
+const markdownFiles = (target) => {
+  const kind = kindOf(target);
+  if (kind === 'file') return extname(target) === '.md' ? [target] : [];
+  if (kind !== 'dir') return [];
+  return listDir(target).filter((e) => e.isFile() && extname(e.name) === '.md').map((e) => join(target, e.name));
+};
+
+/** 경로가 SKILL.md 를 가진 스킬 폴더면 그 폴더, 아니면 하위의 스킬 폴더들 */
+const skillDirs = (target) => {
+  if (kindOf(target) !== 'dir') return [];
+  if (existsSync(join(target, 'SKILL.md'))) return [target];
+  return listDir(target).filter((e) => e.isDirectory() && existsSync(join(target, e.name, 'SKILL.md'))).map((e) => join(target, e.name));
+};
+
+/** 같은 이름이 여러 경로에 있으면 처음 것만 남긴다. */
+const uniqueByName = (items) => [...new Map(items.map((i) => [i.name, i])).values()];
+
+const scanAgents = (root, manifest) => uniqueByName(sourcesFor(root, 'agents', manifest.agents)
+  .flatMap(markdownFiles)
+  .map((file) => {
+    const fm = readFrontmatter(file);
     return {
-      name: fm.name || basename(e.name, '.md'),
+      name: fm.name || basename(file, '.md'),
       description: fm.description ?? '',
       model: fm.model ?? '',
       tools: fm.tools ?? '',
     };
-  });
-
-const scanSkills = (root) => listDir(join(root, 'skills'))
-  .filter((e) => e.isDirectory() && existsSync(join(root, 'skills', e.name, 'SKILL.md')))
-  .map((e) => {
-    const fm = readFrontmatter(join(root, 'skills', e.name, 'SKILL.md'));
-    return { name: fm.name || e.name, description: fm.description ?? '' };
-  });
-
-const scanCommands = (root) => listDir(join(root, 'commands'))
-  .filter((e) => e.isFile() && extname(e.name) === '.md')
-  .map((e) => ({
-    name: basename(e.name, '.md'),
-    description: readFrontmatter(join(root, 'commands', e.name)).description ?? '',
   }));
+
+const scanSkills = (root, manifest) => uniqueByName(sourcesFor(root, 'skills', manifest.skills)
+  .flatMap(skillDirs)
+  .map((dir) => {
+    const fm = readFrontmatter(join(dir, 'SKILL.md'));
+    return { name: fm.name || basename(dir), description: fm.description ?? '' };
+  }))
+  .sort((a, b) => a.name.localeCompare(b.name));
+
+const scanCommands = (root, manifest) => uniqueByName(sourcesFor(root, 'commands', manifest.commands)
+  .flatMap(markdownFiles)
+  .map((file) => ({ name: basename(file, '.md'), description: readFrontmatter(file).description ?? '' })));
 
 const scanHooks = (root) => {
   const { data } = readJsonFile(join(root, 'hooks', 'hooks.json'));
@@ -107,9 +145,9 @@ export function scanPlugin(installPath, options = {}) {
   return {
     missing: false,
     manifest,
-    agents: scanAgents(installPath),
-    skills: scanSkills(installPath),
-    commands: scanCommands(installPath),
+    agents: scanAgents(installPath, manifest),
+    skills: scanSkills(installPath, manifest),
+    commands: scanCommands(installPath, manifest),
     hooks: scanHooks(installPath),
     mcpServers: scanMcp(installPath, manifest),
   };

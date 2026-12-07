@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { createFixture } from './helpers.js';
+import { createFixture, writeFixture } from './helpers.js';
 import { scanPlugin } from '../src/scanner.js';
 
 test('플러그인의 모든 구성요소를 읽는다', () => {
@@ -43,6 +43,29 @@ test('매니페스트의 mcpServers 도 합친다', () => {
     const d = scanPlugin(join(fx.demoPath), { manifestOverride: { mcpServers: { extra: { url: 'https://x' } } } });
     assert.deepEqual(d.mcpServers.map((m) => m.name), ['devtools', 'extra']);
     assert.equal(d.mcpServers[1].command, 'https://x');
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('매니페스트가 지정한 스킬·명령어·에이전트 경로도 읽고, 폴더 밖 경로는 무시한다', () => {
+  const fx = createFixture();
+  try {
+    writeFixture(join(fx.demoPath, '.claude', 'skills', 'design', 'SKILL.md'), '---\nname: design\ndescription: UI design\n---');
+    writeFixture(join(fx.demoPath, 'single-skill', 'SKILL.md'), '---\nname: solo\ndescription: One skill dir\n---');
+    writeFixture(join(fx.demoPath, 'extra', 'deploy.md'), '---\ndescription: Deploy it\n---');
+    writeFixture(join(fx.demoPath, 'custom-agents', 'helper.md'), '---\nname: helper\ndescription: Helps\n---');
+    writeFixture(join(fx.root, 'outside', 'evil', 'SKILL.md'), '---\nname: evil\n---');
+    const d = scanPlugin(fx.demoPath, {
+      manifestOverride: {
+        skills: ['./.claude/skills/', './single-skill', '../../../../../outside/'],
+        commands: './extra/deploy.md',
+        agents: './custom-agents/',
+      },
+    });
+    assert.deepEqual(d.skills.map((s) => s.name).sort(), ['design', 'no-front', 'solo', 'tdd']);
+    assert.deepEqual(d.commands.map((c) => c.name).sort(), ['deploy', 'plan']);
+    assert.deepEqual(d.agents.map((a) => a.name).sort(), ['helper', 'planner']);
   } finally {
     fx.cleanup();
   }
