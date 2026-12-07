@@ -111,6 +111,17 @@ test('개요 번역이 실패해도 기능 번역은 계속한다', () => withDi
   assert.equal(Object.keys(loadTranslation(dir, 'demo@market', '1.0.0').items).length, 2);
 }));
 
+test('작업이 끝나면(성공·실패 모두) onFinish 를 부른다', () => withDir(async (dir) => {
+  const finished = [];
+  const ok = createTranslationManager({ dataDir: dir, runner: fakeTranslateRunner(), onFinish: (id) => finished.push(id) });
+  ok.start('demo@market', '1.0.0', payload(1));
+  await ok.wait('demo@market');
+  const bad = createTranslationManager({ dataDir: dir, runner: async () => { throw new Error('x'); }, onFinish: (id) => finished.push(id) });
+  bad.start('fail@market', '1.0.0', payload(1));
+  await bad.wait('fail@market');
+  assert.deepEqual(finished, ['demo@market', 'fail@market']);
+}));
+
 test('작업이 없으면 idle', () => withDir(async (dir) => {
   const manager = createTranslationManager({ dataDir: dir, runner: fakeTranslateRunner() });
   assert.deepEqual(manager.getStatus('x@y'), { status: 'idle', done: 0, total: 0, error: null });

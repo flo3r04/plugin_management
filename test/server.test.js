@@ -10,10 +10,13 @@ let fx;
 let server;
 let base;
 let origin;
+let changes = 0;
 
 before(async () => {
   fx = createFixture();
-  server = createAppServer({ configDir: fx.root, dataDir: join(fx.root, 'app-data'), runner: fakeTranslateRunner() });
+  server = createAppServer({
+    configDir: fx.root, dataDir: join(fx.root, 'app-data'), runner: fakeTranslateRunner(), onChange: () => { changes += 1; },
+  });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   base = `http://127.0.0.1:${port}`;
@@ -72,8 +75,10 @@ test('GET /api/search 는 구성요소를 검색한다', async () => {
 });
 
 test('토글하면 settings.json 에 반영된다', async () => {
+  const before = changes;
   const res = await toggle('demo@market', { enabled: false });
   assert.equal(res.status, 200);
+  assert.equal(changes, before + 1, '토글 후 onChange(스냅샷 갱신)를 부른다');
   assert.equal((await res.json()).data.enabled, false);
   const settings = JSON.parse(readFileSync(join(fx.root, 'settings.json'), 'utf8'));
   assert.equal(settings.enabledPlugins['demo@market'], false);
