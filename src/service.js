@@ -3,8 +3,19 @@ import { scanPlugin } from './scanner.js';
 import { deriveBenefits, summarizeRole } from './benefits.js';
 import { setPluginEnabled, SettingsInvalidError } from './settings-writer.js';
 import { isPlainObject } from './json-file.js';
+import { categorize, describeHookEvent, CATEGORIES } from './categorize.js';
+import { loadTranslation } from './translation-store.js';
+import { MAX_DESCRIPTION_CHARS } from './translator.js';
+
+const MAX_SUMMARY_CHARS = 200;
 
 const str = (value) => (typeof value === 'string' ? value : '');
+
+/**
+ * @typedef {object} ServiceOptions
+ * @property {string} [dataDir]  번역 결과 저장 폴더
+ * @property {ReturnType<import('./translation-jobs.js').createTranslationManager>} [jobs]
+ */
 
 const MAX_SEARCH_RESULTS = 200;
 const MAX_QUERY_LENGTH = 100;
@@ -91,19 +102,60 @@ export function listPlugins(configDir) {
   };
 }
 
-/**
- * @param {string} configDir
- * @param {string} id
- */
-export function getPluginDetail(configDir, id) {
+const KIND_FIELDS = [
+  ['agent', 'agents'],
+  ['skill', 'skills'],
+  ['command', 'commands'],
+  ['mcp', 'mcpServers'],
+];
+
+const itemText = (item) => item.description ?? item.command ?? '';
+
+/** 번역 대상 항목 목록. key = "<kind>:<name>" (같은 key 는 한 번만, 설명은 길이 제한) */
+const translationItems = (detail) => {
+  const all = KIND_FIELDS.flatMap(([kind, field]) => detail[field].map((item) => ({
+    key: `${kind}:${item.name}`, kind, name: item.name, description: itemText(item).slice(0, MAX_DESCRIPTION_CHARS),
+  })));
+  return [...new Map(all.map((item) => [item.key, item])).values()];
+};
+
+/** 각 구성요소에 한국어 요약(번역이 있으면)과 카테고리를 붙인 새 객체를 만든다. */
+const localize = (detail, translation) => {
+  const withKo = (kind) => (item) => {
+    const tr = translation?.items?.[`${kind}:${item.name}`];
+    // 저장 파일은 수정되었을 수 있으므로 형식을 다시 확인한다.
+    return {
+      ...item,
+      summaryKo: typeof tr?.summary === 'string' ? tr.summary.slice(0, MAX_SUMMARY_CHARS) : null,
+      category: CATEGORIES.includes(tr?.category) ? tr.category : categorize({ name: item.name, description: itemText(item) }),
+    };
+  };
+  return {
+    ...Object.fromEntries(KIND_FIELDS.map(([kind, field]) => [field, detail[field].map(withKo(kind))])),
+    hooks: detail.hooks.map((h) => ({ ...h, eventKo: describeHookEvent(h.event) })),
+  };
+};
+
+const findPlugin = (configDir, id) => {
   const ctx = loadContext(configDir);
   const plugin = ctx.plugins.find((p) => p.id === id);
   if (!plugin) throw new ServiceError(404, `설치되지 않은 플러그인입니다: ${id}`);
+  return { ctx, plugin, detail: cachedScan(plugin.installPath) };
+};
 
-  const detail = cachedScan(plugin.installPath);
+const versionOf = (plugin, detail) => str(detail.manifest.version) || plugin.version || 'unknown';
+
+/**
+ * @param {string} configDir
+ * @param {string} id
+ * @param {ServiceOptions} [options]
+ */
+export function getPluginDetail(configDir, id, options = {}) {
+  const { ctx, plugin, detail } = findPlugin(configDir, id);
   const configured = configuredOptions(ctx.settings, id);
   const userConfig = isPlainObject(detail.manifest.userConfig) ? detail.manifest.userConfig : {};
   const { manifest } = detail;
+  const translation = options.dataDir ? loadTranslation(options.dataDir, id, versionOf(plugin, detail)) : null;
   return {
     ...toSummary(plugin, detail, enabledMap(ctx.settings)[id] === true),
     author: str(manifest.author?.name) || str(manifest.author),
@@ -112,11 +164,13 @@ export function getPluginDetail(configDir, id) {
     license: str(manifest.license),
     keywords: Array.isArray(manifest.keywords) ? manifest.keywords.map(String) : [],
     installPath: plugin.installPath,
-    agents: detail.agents,
-    skills: detail.skills,
-    commands: detail.commands,
-    hooks: detail.hooks,
-    mcpServers: detail.mcpServers,
+    ...localize(detail, translation),
+    translation: {
+      available: translation !== null,
+      overview: translation?.overview ?? [],
+      generatedAt: translation?.generatedAt ?? null,
+      job: options.jobs ? options.jobs.getStatus(id) : { status: 'idle', done: 0, total: 0, error: null },
+    },
     benefits: deriveBenefits(detail),
     howToToggle: howToToggle(id, plugin.scope),
     // 설정 "값"은 비밀일 수 있으므로 키와 설정 여부만 보낸다.
@@ -130,28 +184,44 @@ export function getPluginDetail(configDir, id) {
   };
 }
 
-const KIND_FIELDS = [
-  ['agent', 'agents'],
-  ['skill', 'skills'],
-  ['command', 'commands'],
-  ['mcp', 'mcpServers'],
-];
-
 /**
- * 모든 플러그인의 구성요소 이름·설명을 대소문자 구분 없이 검색한다.
+ * 모든 플러그인의 구성요소 이름·설명·한국어 요약을 대소문자 구분 없이 검색한다.
  * @param {string} configDir
  * @param {string} query
+ * @param {ServiceOptions} [options]
  */
-export function searchComponents(configDir, query) {
+export function searchComponents(configDir, query, options = {}) {
   const q = String(query ?? '').trim().toLowerCase().slice(0, MAX_QUERY_LENGTH);
   if (!q) return [];
   const { plugins } = readRegistry(configDir);
   return plugins.flatMap((plugin) => {
     const detail = cachedScan(plugin.installPath);
-    return KIND_FIELDS.flatMap(([kind, field]) => detail[field]
-      .filter((item) => `${item.name} ${item.description ?? item.command ?? ''}`.toLowerCase().includes(q))
-      .map((item) => ({ pluginId: plugin.id, kind, name: item.name, description: item.description ?? item.command ?? '' })));
+    const translation = options.dataDir ? loadTranslation(options.dataDir, plugin.id, versionOf(plugin, detail)) : null;
+    const localized = localize(detail, translation);
+    return KIND_FIELDS.flatMap(([kind, field]) => localized[field]
+      .filter((item) => `${item.name} ${itemText(item)} ${item.summaryKo ?? ''} ${item.category}`.toLowerCase().includes(q))
+      .map((item) => ({
+        pluginId: plugin.id, kind, name: item.name, description: itemText(item), summaryKo: item.summaryKo, category: item.category,
+      })));
   }).slice(0, MAX_SEARCH_RESULTS);
+}
+
+/**
+ * 플러그인 기능 설명의 한국어 번역·요약 작업을 시작한다(백그라운드).
+ * @param {string} configDir
+ * @param {string} id
+ * @param {ServiceOptions} options
+ */
+export function startTranslation(configDir, id, options) {
+  if (!options?.jobs) throw new ServiceError(503, '번역 기능을 사용할 수 없습니다.');
+  const { plugin, detail } = findPlugin(configDir, id);
+  if (detail.missing) throw new ServiceError(409, '플러그인 설치 폴더가 없어 번역할 수 없습니다.');
+  return options.jobs.start(id, versionOf(plugin, detail), {
+    name: str(detail.manifest.name) || plugin.name,
+    description: str(detail.manifest.description),
+    counts: counts(detail),
+    items: translationItems(detail),
+  });
 }
 
 /**

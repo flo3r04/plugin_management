@@ -1,4 +1,5 @@
 // 플러그인 관리 앱 프런트엔드. 플러그인 텍스트는 신뢰할 수 없으므로 textContent 로만 렌더링한다.
+import { featuresTab, stopFeaturePolling } from './features.js';
 
 const state = { plugins: [], selectedId: null, detail: null, tab: 'overview' };
 const $ = (id) => document.getElementById(id);
@@ -114,37 +115,10 @@ function overviewTab(d) {
   ];
 }
 
-function componentList(title, items, render) {
-  if (items.length === 0) return null;
-  return el('div', { class: 'component-group' }, [
-    el('h3', { text: `${title} (${items.length})` }),
-    el('div', {}, items.map(render)),
-  ]);
-}
-
 const componentRow = (name, text, prefix = '') => el('div', { class: 'component', 'data-search': `${name} ${text}`.toLowerCase() }, [
   el('div', { class: 'title', text: prefix + name }),
   text ? el('div', { class: 'text', text }) : null,
 ]);
-
-function featuresTab(d) {
-  const groups = el('div', {}, [
-    componentList('에이전트 — 일을 맡길 수 있는 전문가', d.agents, (a) => componentRow(a.name, [a.description, a.model && `모델: ${a.model}`].filter(Boolean).join(' · '))),
-    componentList('명령어 — /이름 으로 실행', d.commands, (c) => componentRow(c.name, c.description, '/')),
-    componentList('스킬 — 상황에 맞춰 자동으로 쓰이는 지식', d.skills, (s) => componentRow(s.name, s.description)),
-    componentList('훅 — 자동 실행되는 검사/안전장치', d.hooks, (h) => componentRow(`${h.event} · ${h.matcher}`, `훅 ${h.count}개`)),
-    componentList('MCP 서버 — 외부 도구 연결', d.mcpServers, (m) => componentRow(m.name, m.command)),
-  ]);
-  if (!groups.childElementCount) return [el('div', { class: 'empty', text: '찾은 구성요소가 없습니다.' })];
-  const filter = el('input', {
-    class: 'filter', type: 'search', placeholder: '이 플러그인의 기능 필터…', 'aria-label': '기능 필터',
-    oninput: (e) => {
-      const q = e.target.value.trim().toLowerCase();
-      groups.querySelectorAll('.component').forEach((row) => { row.hidden = q !== '' && !row.dataset.search.includes(q); });
-    },
-  });
-  return [el('div', { class: 'card' }, [filter, groups])];
-}
 
 function toggleTab(d) {
   return [el('div', { class: 'card' }, [
@@ -164,7 +138,7 @@ function optionsTab(d) {
 
 const TABS = [
   ['overview', '개요·장점', overviewTab],
-  ['features', '기능', featuresTab],
+  ['features', '기능 (한국어 요약)', (d) => featuresTab(d, { el, api, toast, refresh: () => selectPlugin(d.id) })],
   ['toggle', '켜고 끄기', toggleTab],
   ['options', '옵션', optionsTab],
 ];
@@ -185,7 +159,7 @@ function renderDetail() {
   ]);
   const tabs = el('div', { class: 'tabs', role: 'tablist' }, TABS.map(([key, label]) => el('button', {
     class: 'tab', role: 'tab', 'aria-selected': String(state.tab === key),
-    onclick: () => { state.tab = key; renderDetail(); },
+    onclick: () => { stopFeaturePolling(); state.tab = key; renderDetail(); },
   }, label)));
   const [, , render] = TABS.find(([key]) => key === state.tab) ?? TABS[0];
   $('content').replaceChildren(header, tabs, ...render(d));
@@ -201,6 +175,7 @@ async function loadList() {
 }
 
 async function selectPlugin(id) {
+  stopFeaturePolling();
   state.selectedId = id;
   $('global-search').value = '';
   try {
@@ -258,7 +233,11 @@ function onGlobalSearch(e) {
         el('h3', { text: `"${q}" 검색 결과 ${results.length}건` }),
         results.length === 0 ? el('p', { class: 'muted', text: '일치하는 기능이 없습니다.' }) : null,
         ...results.map((r) => el('div', { class: 'component' }, [
-          el('div', { class: 'title', text: `[${KIND_LABEL[r.kind] ?? r.kind}] ${r.kind === 'command' ? '/' : ''}${r.name}` }),
+          el('div', { class: 'row-title' }, [
+            el('span', { class: 'title', text: `[${KIND_LABEL[r.kind] ?? r.kind}] ${r.kind === 'command' ? '/' : ''}${r.name}` }),
+            el('span', { class: 'chip small', text: r.category }),
+          ]),
+          r.summaryKo ? el('div', { class: 'summary-ko', text: r.summaryKo }) : null,
           el('div', { class: 'text', text: `${r.pluginId} — ${r.description}` }),
         ])),
       ]));

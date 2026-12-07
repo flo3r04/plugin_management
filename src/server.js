@@ -2,21 +2,29 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { join, dirname } from 'node:path';
-import { listPlugins, getPluginDetail, searchComponents, togglePlugin, ServiceError } from './service.js';
+import {
+  listPlugins, getPluginDetail, searchComponents, togglePlugin, startTranslation, ServiceError,
+} from './service.js';
 import { SECURITY_HEADERS, MAX_BODY_BYTES, isAllowedHost, isAllowedOrigin, isJsonContentType } from './security.js';
+import { createTranslationManager } from './translation-jobs.js';
+import { createClaudeRunner } from './translator.js';
 
-const PUBLIC_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
+const APP_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
+const PUBLIC_DIR = join(APP_DIR, 'public');
+const DEFAULT_DATA_DIR = join(APP_DIR, 'data');
 
 /** 화이트리스트에 있는 정적 파일만 제공한다(경로 탐색 차단). */
 const STATIC_FILES = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/index.html', ['index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/features.js', ['features.js', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
 ]);
 
 const DETAIL_ROUTE = /^\/api\/plugins\/([^/]+)$/;
 const TOGGLE_ROUTE = /^\/api\/plugins\/([^/]+)\/toggle$/;
+const TRANSLATE_ROUTE = /^\/api\/plugins\/([^/]+)\/translate$/;
 
 const send = (res, status, body, contentType) => {
   res.writeHead(status, { ...SECURITY_HEADERS, 'content-type': contentType });
@@ -61,30 +69,53 @@ const readBody = (req) => new Promise((resolve, reject) => {
   req.on('error', reject);
 });
 
-const handleToggle = async (req, res, rawId, port) => {
-  if (!isAllowedOrigin(req.headers.origin, port)) return fail(res, 403, '허용되지 않은 출처의 요청입니다.');
-  if (!isJsonContentType(req.headers['content-type'])) return fail(res, 415, 'Content-Type 은 application/json 이어야 합니다.');
+/**
+ * 상태를 바꾸는 POST 요청의 공통 검사(Origin, Content-Type, 크기, JSON).
+ * 실패하면 응답을 보내고 { error: true } 를 돌려준다.
+ */
+const readJsonRequest = async (req, res, port) => {
+  const reject = (status, message) => {
+    fail(res, status, message);
+    return { error: true };
+  };
+  if (!isAllowedOrigin(req.headers.origin, port)) return reject(403, '허용되지 않은 출처의 요청입니다.');
+  if (!isJsonContentType(req.headers['content-type'])) return reject(415, 'Content-Type 은 application/json 이어야 합니다.');
   const text = await readBody(req);
-  if (text === null) return fail(res, 413, '요청 본문이 너무 큽니다.');
-  let body;
+  if (text === null) return reject(413, '요청 본문이 너무 큽니다.');
   try {
-    body = JSON.parse(text);
+    return { body: JSON.parse(text), error: false };
   } catch {
-    return fail(res, 400, 'JSON 형식이 올바르지 않습니다.');
+    return reject(400, 'JSON 형식이 올바르지 않습니다.');
   }
-  const id = decodeId(rawId);
-  if (id === null) return fail(res, 400, '플러그인 id 형식이 올바르지 않습니다.');
-  return ok(res, togglePlugin(req.configDir, id, body?.enabled));
 };
 
-const handleGet = async (req, res, url) => {
+const ID_ERROR = '플러그인 id 형식이 올바르지 않습니다.';
+
+const handlePost = async (ctx, req, res, url, port) => {
+  const toggle = TOGGLE_ROUTE.exec(url.pathname);
+  const translate = TRANSLATE_ROUTE.exec(url.pathname);
+  if (!toggle && !translate) return fail(res, 404, '찾을 수 없습니다.');
+  const { body, error } = await readJsonRequest(req, res, port);
+  if (error) return undefined;
+  const id = decodeId((toggle ?? translate)[1]);
+  if (id === null) return fail(res, 400, ID_ERROR);
+  if (toggle) return ok(res, togglePlugin(ctx.configDir, id, body?.enabled));
+  return sendJson(res, 202, { success: true, data: startTranslation(ctx.configDir, id, ctx), error: null });
+};
+
+const handleGet = async (ctx, res, url) => {
   const { pathname } = url;
-  if (pathname === '/api/plugins') return ok(res, listPlugins(req.configDir));
-  if (pathname === '/api/search') return ok(res, searchComponents(req.configDir, url.searchParams.get('q')));
+  if (pathname === '/api/plugins') return ok(res, listPlugins(ctx.configDir));
+  if (pathname === '/api/search') return ok(res, searchComponents(ctx.configDir, url.searchParams.get('q'), ctx));
+  const translate = TRANSLATE_ROUTE.exec(pathname);
+  if (translate) {
+    const id = decodeId(translate[1]);
+    return id === null ? fail(res, 400, ID_ERROR) : ok(res, ctx.jobs.getStatus(id));
+  }
   const detail = DETAIL_ROUTE.exec(pathname);
   if (detail) {
     const id = decodeId(detail[1]);
-    return id === null ? fail(res, 400, '플러그인 id 형식이 올바르지 않습니다.') : ok(res, getPluginDetail(req.configDir, id));
+    return id === null ? fail(res, 400, ID_ERROR) : ok(res, getPluginDetail(ctx.configDir, id, ctx));
   }
   const file = STATIC_FILES.get(pathname);
   if (!file) return fail(res, 404, '찾을 수 없습니다.');
@@ -93,19 +124,19 @@ const handleGet = async (req, res, url) => {
 
 /**
  * 로컬 플러그인 관리 웹 서버를 만든다. listen 은 호출하는 쪽에서 한다.
- * @param {{ configDir: string }} options
+ * @param {{ configDir: string, dataDir?: string, runner?: (prompt: string) => Promise<string> }} options
+ *   dataDir: 번역 저장 폴더(기본: 앱 폴더/data), runner: 번역 실행기(기본: claude CLI)
  * @returns {import('node:http').Server}
  */
-export function createAppServer({ configDir }) {
+export function createAppServer({ configDir, dataDir = DEFAULT_DATA_DIR, runner = createClaudeRunner() }) {
+  const ctx = Object.freeze({ configDir, dataDir, jobs: createTranslationManager({ dataDir, runner }) });
   const server = createServer(async (req, res) => {
     const { port } = server.address();
     try {
       if (!isAllowedHost(req.headers.host, port)) return fail(res, 403, '허용되지 않은 Host 입니다.');
-      req.configDir = configDir;
       const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
-      const toggle = TOGGLE_ROUTE.exec(url.pathname);
-      if (req.method === 'POST' && toggle) return await handleToggle(req, res, toggle[1], port);
-      if (req.method === 'GET') return await handleGet(req, res, url);
+      if (req.method === 'POST') return await handlePost(ctx, req, res, url, port);
+      if (req.method === 'GET') return await handleGet(ctx, res, url);
       return fail(res, 405, '지원하지 않는 메서드입니다.');
     } catch (err) {
       if (err instanceof ServiceError) return fail(res, err.status, err.message);

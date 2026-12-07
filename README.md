@@ -11,7 +11,9 @@
 | 장점 요약 | 구성요소와 키워드를 바탕으로 이 플러그인을 쓰면 좋은 점을 한국어로 설명 |
 | 켜기/끄기 | 스위치 하나로 `~/.claude/settings.json` 의 `enabledPlugins` 수정 (자동 백업) |
 | 켜고 끄는 방법 안내 | 앱·터미널(`claude plugin enable/disable`)·`/plugin` 메뉴 방법 안내 |
-| 전체 기능 검색 | 모든 플러그인의 기능을 이름·설명으로 검색 (예: `review`, `tdd`) |
+| 한국어 번역·요약 | 영어 기능 설명을 Claude가 쉬운 한국어 한 문장으로 요약 + 플러그인 전체 개요 (원문도 함께 보기) |
+| 한국어 카테고리 | 번역 전에도 "코드 리뷰·테스트·보안…" 카테고리로 기능을 나눠 보기, 훅은 "언제 실행되는지" 한국어 설명 |
+| 전체 기능 검색 | 모든 플러그인의 기능을 이름·설명·한국어 요약으로 검색 (예: `review`, `보안`) |
 | 옵션 확인 | 플러그인 사용자 옵션의 종류와 설정 여부 표시 (값은 보안상 숨김) |
 
 ## 실행 방법
@@ -30,6 +32,18 @@ npm start
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code 설정 폴더 |
 
 > 켜기/끄기 변경 사항은 **Claude Code를 다시 시작하면** 반영됩니다.
+
+> PowerShell에서 `npm` 실행이 막혀 있으면(실행 정책 오류) `npm.cmd start` 또는 `node bin/start.js --open` 을 쓰세요.
+
+### 한국어 번역·요약
+
+"기능 (한국어 요약)" 탭에서 **한국어로 번역·요약하기** 를 누르면 이 PC에 설치된 Claude Code(`claude` CLI, Haiku 모델)로
+기능 설명을 묶음 단위로 번역합니다. 별도 API 키는 필요 없고 Claude 사용량이 조금 차감됩니다.
+
+- 결과는 `data/translations/` 에 저장되어 다음부터 바로 보이고, 플러그인 버전이 바뀌면 다시 번역합니다.
+- 중간에 실패하거나 일부가 빠지면 **남은 N개 이어서 번역하기** 로 나머지만 번역합니다.
+- 번역용 claude 실행은 도구·MCP·프로젝트 설정을 모두 끈 상태로 돌아가며, 결과는 길이·카테고리를 검사한 뒤 텍스트로만 표시합니다.
+- `claude` 가 PATH 에 없으면 `CLAUDE_CLI_PATH` 환경변수로 실행 파일 위치를 지정하세요.
 
 ## 안전장치
 
@@ -57,7 +71,11 @@ src/registry.js         설치 목록·설정·마켓플레이스 읽기
 src/scanner.js          플러그인 구성요소 분석
 src/benefits.js         장점·역할 요약 생성
 src/settings-writer.js  enabledPlugins 안전 저장
-src/service.js          목록·상세·검색·토글 비즈니스 로직
+src/service.js          목록·상세·검색·토글·번역 시작 비즈니스 로직
+src/categorize.js       한국어 카테고리·훅 이벤트 설명
+src/translator.js       번역 프롬프트·응답 검증·claude CLI 실행
+src/translation-store.js 번역 결과 저장/읽기
+src/translation-jobs.js 백그라운드 번역 작업·진행률
 src/security.js         보안 헤더·Origin/Host 검사
 src/server.js           HTTP 서버와 API 라우팅
 public/                 한국어 UI (HTML/CSS/JS)
@@ -72,6 +90,8 @@ test/                   node:test 테스트
 | GET | `/api/plugins/:id` | 상세(구성요소, 장점, 켜고 끄는 방법, 옵션) |
 | GET | `/api/search?q=` | 전체 구성요소 검색 |
 | POST | `/api/plugins/:id/toggle` | `{ "enabled": true \| false }` 로 켜기/끄기 |
+| POST | `/api/plugins/:id/translate` | 한국어 번역·요약 시작 (202) |
+| GET | `/api/plugins/:id/translate` | 번역 진행 상태 `{ status, done, total, error }` |
 
 응답 형식: `{ "success": boolean, "data": ..., "error": string | null }`
 
