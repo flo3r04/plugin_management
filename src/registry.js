@@ -1,5 +1,5 @@
 import { configPaths } from './config.js';
-import { readdirSync } from 'node:fs';
+import { readdirSync, lstatSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { readJsonFile, isPlainObject } from './json-file.js';
 
@@ -74,6 +74,15 @@ const listSubdirs = (dir) => {
   }
 };
 
+const isRealDirectory = (path) => {
+  try {
+    const st = lstatSync(path);
+    return st.isDirectory() && !st.isSymbolicLink();
+  } catch {
+    return false;
+  }
+};
+
 /** 동기화 버킷 하나(manifest.json + 플러그인 폴더들)를 읽는다. */
 const readSyncedBucket = (bucket) => {
   const { data } = readJsonFile(join(bucket, 'manifest.json'));
@@ -81,6 +90,7 @@ const readSyncedBucket = (bucket) => {
   return entries.flatMap((entry) => {
     if (typeof entry.name !== 'string' || !SAFE_DIR_NAME.test(entry.name) || entry.name.startsWith('.')) return [];
     const installPath = join(bucket, entry.name);
+    if (!isRealDirectory(installPath)) return []; // 링크(정션 포함)는 버킷 밖을 가리킬 수 있다.
     const pluginJson = readJsonFile(join(installPath, '.claude-plugin', 'plugin.json')).data;
     const name = typeof pluginJson?.name === 'string' ? pluginJson.name : '';
     const id = `${name}@${typeof entry.marketplaceName === 'string' ? entry.marketplaceName : ''}`;

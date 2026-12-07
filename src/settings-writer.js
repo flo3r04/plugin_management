@@ -12,9 +12,10 @@ export class SettingsInvalidError extends Error {}
 
 const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-const pruneBackups = (settingsPath) => {
-  const dir = dirname(settingsPath);
-  const prefix = `${basename(settingsPath)}.bak-`;
+/** backupBase.bak-<시각> 형태의 백업 중 최근 MAX_BACKUPS 개만 남긴다. */
+const pruneBackups = (backupBase) => {
+  const dir = dirname(backupBase);
+  const prefix = `${basename(backupBase)}.bak-`;
   const stale = readdirSync(dir).filter((f) => f.startsWith(prefix)).sort().slice(0, -MAX_BACKUPS);
   stale.forEach((f) => rmSync(join(dir, f), { force: true }));
 };
@@ -48,32 +49,45 @@ const atomicWrite = (path, text) => {
   }
 };
 
+/** 같은 밀리초에 두 번 저장해도 이전 백업을 덮어쓰지 않도록 이름을 고른다. */
+const uniqueBackupPath = (backupBase, time) => {
+  const stamp = `${backupBase}.bak-${String(time).padStart(15, '0')}`;
+  let candidate = stamp;
+  for (let n = 1; existsSync(candidate); n += 1) candidate = `${stamp}-${n}`;
+  return candidate;
+};
+
 /**
  * JSON 설정 파일을 안전하게 고친다: 쓰기 직전에 다시 읽고(그사이 Claude Code 가 바꾼 내용 보존),
  * 깨져 있으면 덮어쓰지 않으며, 백업(최근 MAX_BACKUPS 개)을 만든 뒤 임시 파일 + rename 으로 저장한다.
  * @param {string} path
  * @param {(current: Record<string, any>, exists: boolean) => Record<string, any> | null} update 새 내용(원본은 바꾸지 않음). null 이면 저장하지 않는다.
- * @param {{ now?: () => number }} [options]
+ * @param {{ now?: () => number, backupBase?: string }} [options]
+ *   backupBase: 백업 파일 경로의 앞부분(기본: 원본 경로 → 원본 옆에 .bak-<시각>)
  * @returns {{ written: boolean, backupPath: string | null }}
  */
 export function updateJsonFile(path, update, options = {}) {
+  const backupBase = options.backupBase ?? path;
   const now = options.now ?? Date.now;
   const current = readJsonFile(path);
   if (current.exists && (current.error || !isPlainObject(current.data))) {
-    throw new SettingsInvalidError(`${basename(path)} 을 해석할 수 없어 변경하지 않았습니다: ${current.error ?? '형식 오류'}`);
+    // JSON 오류 메시지에는 파일 원문 조각(토큰 등)이 들어갈 수 있어 화면에는 보내지 않는다.
+    process.stderr.write(`[plugin-management] ${basename(path)} 해석 실패: ${current.error ?? '형식 오류'}\n`);
+    throw new SettingsInvalidError(`${basename(path)} 이 올바른 JSON 이 아니어서 변경하지 않았습니다. 파일을 고친 뒤 다시 시도하세요.`);
   }
   const next = update(current.exists ? current.data : {}, current.exists);
   if (next === null) return { written: false, backupPath: null };
 
   let backupPath = null;
   if (current.exists) {
-    backupPath = `${path}.bak-${String(now()).padStart(15, '0')}`;
+    backupPath = uniqueBackupPath(backupBase, now());
+    mkdirSync(dirname(backupPath), { recursive: true });
     copyFileSync(path, backupPath);
     chmodSync(backupPath, PRIVATE_FILE_MODE); // 설정 파일에는 토큰이 있을 수 있다.
   }
   mkdirSync(dirname(path), { recursive: true });
   atomicWrite(path, `${JSON.stringify(next, null, 2)}\n`);
-  if (existsSync(dirname(path))) pruneBackups(path);
+  if (backupPath) pruneBackups(backupBase);
   return { written: true, backupPath };
 }
 
@@ -105,7 +119,7 @@ export const FOLDER_STATES = Object.freeze(['inherit', 'on', 'off']);
  * @param {string} localSettingsPath
  * @param {string} id
  * @param {'inherit' | 'on' | 'off'} state
- * @param {{ now?: () => number }} [options]
+ * @param {{ now?: () => number, backupBase?: string }} [options]
  * @returns {{ backupPath: string | null }}
  */
 export function setLocalPluginState(localSettingsPath, id, state, options = {}) {
