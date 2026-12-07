@@ -7,6 +7,8 @@
 | 기능 | 설명 |
 | --- | --- |
 | 설치된 플러그인 목록 | `~/.claude/plugins/installed_plugins.json` 을 읽어 버전·범위·마켓플레이스·켜짐 여부 표시 |
+| 계정 동기화 플러그인 | claude.ai 계정의 플러그인 디렉터리에서 동기화된 플러그인(`~/.claude/plugins/synced/`)도 함께 표시 |
+| 폴더별 켜기/끄기 | 폴더를 지정해 연 세션에만 적용되는 플러그인 켜기/끄기 (폴더 없이 연 세션은 그대로) |
 | 역할 분석 | 플러그인 폴더의 에이전트·스킬·슬래시 명령어·훅·MCP 서버를 설명과 함께 정리 |
 | 장점 요약 | 구성요소와 키워드를 바탕으로 이 플러그인을 쓰면 좋은 점을 한국어로 설명 |
 | 켜기/끄기 | 스위치 하나로 `~/.claude/settings.json` 의 `enabledPlugins` 수정 (자동 백업) |
@@ -46,6 +48,24 @@ npm start
 
 > PowerShell에서 `npm` 실행이 막혀 있으면(실행 정책 오류) `npm.cmd start` 또는 `node bin/start.js --open` 을 쓰세요.
 
+### 폴더별 켜기/끄기
+
+왼쪽 **폴더별 켜기/끄기** 목록에는 Claude Code 에서 폴더를 지정해 세션을 연 적이 있는 폴더(`~/.claude.json` 의 `projects`)가 나옵니다.
+폴더를 고르면 플러그인마다 **기본값 따름 / 켜기 / 끄기** 를 정할 수 있습니다.
+
+| 세션 종류 | 적용되는 설정 |
+| --- | --- |
+| 폴더를 지정해 연 세션 | 폴더 개별 설정(`<폴더>/.claude/settings.local.json`) > 팀 공유 설정(`<폴더>/.claude/settings.json`) > 사용자 전체 설정 |
+| 폴더 없이 연 세션 | 사용자 전체 설정(`~/.claude/settings.json`, 플러그인 화면의 켜짐/꺼짐 스위치)만 |
+
+- 이 앱은 `<폴더>/.claude/settings.local.json` 의 `enabledPlugins` 만 바꿉니다. 사용자 전체 설정과 팀 공유 설정은 건드리지 않습니다.
+- **기본값 따름** 은 그 폴더의 개별 값을 지워 상위 설정을 따르게 합니다.
+- 바꾸기 전 백업은 사용자 프로젝트가 아닌 앱의 `data/backups/folders/` 에 남습니다(실수로 커밋되지 않도록).
+- 목록에 없는 폴더에는 쓰지 않습니다. 새 폴더는 그 폴더에서 Claude Code 를 한 번 열면 목록에 생깁니다.
+- "임시" 표시는 Claude 앱이 폴더 없이 연 세션용으로 만든 작업 폴더입니다.
+- 변경 사항은 그 폴더에서 Claude Code 를 **새로 시작하면** 반영됩니다.
+- 계정 동기화 플러그인은 앱이 직접 켜고 끄지 않습니다. Claude Code 의 `/plugin` 메뉴나 Claude 앱 설정을 쓰세요.
+
 ### 한국어 번역·요약
 
 "기능 (한국어 요약)" 탭에서 **한국어로 번역·요약하기** 를 누르면 이 PC에 설치된 Claude Code(`claude` CLI, Haiku 모델)로
@@ -63,6 +83,8 @@ npm start
 - `settings.json` 은 바꾸기 직전에 다시 읽고, `settings.json.bak-*` 백업(최근 5개)을 만든 뒤 임시 파일 교체 방식으로 저장합니다. 파일이 깨져 있으면 덮어쓰지 않습니다.
 - 플러그인이 제공하는 텍스트는 모두 `textContent` 로만 표시하고, CSP로 인라인 스크립트를 차단합니다.
 - 플러그인 옵션 값(토큰 등)은 화면과 API에 노출하지 않습니다.
+- `~/.claude.json` 에서는 폴더 경로(projects 의 키)만 읽고, 계정 정보 등 다른 값은 화면·API·HTML 파일에 넣지 않습니다.
+- 폴더 설정은 `.claude.json` 에 기록된 폴더에만 쓰며, 경로는 요청 값이 아니라 목록 쪽 경로를 씁니다.
 
 ## 개발
 
@@ -81,7 +103,8 @@ src/frontmatter.js      마크다운 프런트매터 파서
 src/registry.js         설치 목록·설정·마켓플레이스 읽기
 src/scanner.js          플러그인 구성요소 분석
 src/benefits.js         장점·역할 요약 생성
-src/settings-writer.js  enabledPlugins 안전 저장
+src/settings-writer.js  설정 파일 안전 저장(updateJsonFile)·enabledPlugins 수정
+src/projects.js         폴더 목록·폴더별 플러그인 상태 계산·폴더 설정 저장
 src/service.js          목록·상세·검색·토글·번역 시작 비즈니스 로직
 src/categorize.js       한국어 카테고리·훅 이벤트 설명
 src/translator.js       번역 프롬프트·응답 검증·claude CLI 실행
@@ -90,6 +113,7 @@ src/translation-jobs.js 백그라운드 번역 작업·진행률
 src/snapshot.js         서버 없이 여는 단일 HTML(플러그인 관리.html) 생성
 bin/export.js           플러그인 관리.html 만들기 (npm run export)
 public/static-api.js    HTML 파일 모드에서 스냅샷으로 API 흉내
+public/projects.js      폴더별 켜기/끄기 화면
 src/security.js         보안 헤더·Origin/Host 검사
 src/server.js           HTTP 서버와 API 라우팅
 public/                 한국어 UI (HTML/CSS/JS)
@@ -106,6 +130,9 @@ test/                   node:test 테스트
 | POST | `/api/plugins/:id/toggle` | `{ "enabled": true \| false }` 로 켜기/끄기 |
 | POST | `/api/plugins/:id/translate` | 한국어 번역·요약 시작 (202) |
 | GET | `/api/plugins/:id/translate` | 번역 진행 상태 `{ status, done, total, error }` |
+| GET | `/api/projects` | 폴더 목록 `{ folders: [{ path, name, temporary, hasLocalSettings }], warnings }` |
+| GET | `/api/projects/plugins?path=` | 그 폴더에서 플러그인별 사용자·팀 공유·폴더 개별 값과 실제 적용값 |
+| POST | `/api/projects/plugins` | `{ "path", "id", "state": "inherit" | "on" | "off" }` 로 폴더 개별 설정 변경 |
 
 응답 형식: `{ "success": boolean, "data": ..., "error": string | null }`
 
