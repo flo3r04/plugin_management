@@ -68,6 +68,9 @@ const toSummary = (plugin, detail, enabled) => ({
   lastUpdated: plugin.lastUpdated,
 });
 
+/** claude.ai 계정에서 동기화된 플러그인은 앱이 settings.json 으로 바꾸지 않는다(키 형식이 공개되지 않음). */
+const SYNCED_TOGGLE_HINT = 'claude.ai 계정에서 동기화된 플러그인입니다. Claude Code 에서 /plugin 메뉴 또는 Claude 앱의 플러그인(디렉터리) 설정에서 켜고 끄세요.';
+
 /**
  * 플러그인을 켜고 끄는 방법을 한국어로 안내한다.
  * @param {string} id
@@ -75,6 +78,13 @@ const toSummary = (plugin, detail, enabled) => ({
  * @returns {string[]}
  */
 export function howToToggle(id, scope) {
+  if (scope === 'synced') {
+    return [
+      SYNCED_TOGGLE_HINT,
+      'Claude Code 안에서: /plugin 입력 → 설치된 플러그인 선택 → Enable/Disable',
+      '변경 사항은 Claude Code 를 다시 시작하면 반영됩니다.',
+    ];
+  }
   const scopeFlag = scope === 'user' ? '' : ` --scope ${scope}`;
   return [
     '이 앱: 플러그인 이름 아래(또는 옆)의 켜짐/꺼짐 스위치를 누르면 settings.json 의 enabledPlugins 값이 바뀝니다(자동 백업).',
@@ -233,6 +243,7 @@ export function togglePlugin(configDir, id, enabled) {
   if (typeof enabled !== 'boolean') throw new ServiceError(400, 'enabled 값은 true 또는 false 여야 합니다.');
   const plugin = readRegistry(configDir).plugins.find((p) => p.id === id);
   if (!plugin) throw new ServiceError(404, `설치되지 않은 플러그인입니다: ${id}`);
+  if (plugin.scope === 'synced') throw new ServiceError(409, SYNCED_TOGGLE_HINT);
   if (plugin.scope !== 'user') {
     throw new ServiceError(409, `${plugin.scope} 범위 플러그인은 터미널에서 바꿔 주세요: claude plugin ${enabled ? 'enable' : 'disable'} ${id} --scope ${plugin.scope}`);
   }

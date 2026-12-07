@@ -1,4 +1,6 @@
 import { configPaths } from './config.js';
+import { readdirSync } from 'node:fs';
+import { join, dirname } from 'node:path';
 import { readJsonFile, isPlainObject } from './json-file.js';
 
 const SUPPORTED_REGISTRY_VERSION = 2;
@@ -10,7 +12,7 @@ export const PLUGIN_ID_PATTERN = /^[\w.-]+@[\w.-]+$/;
  * @property {string} id            예: "ecc@ecc"
  * @property {string} name
  * @property {string} marketplace
- * @property {string} scope         user | project | local
+ * @property {string} scope         user | project | local | synced(claude.ai 계정 동기화)
  * @property {string} installPath
  * @property {string} version
  * @property {string | null} installedAt
@@ -38,13 +40,8 @@ const pickPrimaryEntry = (entries) => {
   return valid.find((e) => (e.scope ?? 'user') === 'user') ?? valid[0] ?? null;
 };
 
-/**
- * installed_plugins.json 을 읽어 설치된 플러그인 목록을 돌려준다.
- * 한 플러그인이 여러 scope 에 설치되었으면 user 범위 항목을, 없으면 첫 항목을 대표로 쓴다.
- * @param {string} configDir
- * @returns {{ plugins: InstalledPlugin[], warnings: string[] }}
- */
-export function readRegistry(configDir) {
+/** installed_plugins.json 에서 직접 설치한 플러그인을 읽는다. */
+function readInstalled(configDir) {
   const { installed } = configPaths(configDir);
   const file = readJsonFile(installed);
   if (!file.exists) return { plugins: [], warnings: ['설치된 플러그인 목록 파일(installed_plugins.json)이 없습니다.'] };
@@ -62,8 +59,63 @@ export function readRegistry(configDir) {
     .filter(([id]) => PLUGIN_ID_PATTERN.test(id))
     .map(([id, entries]) => [id, pickPrimaryEntry(entries)])
     .filter(([, entry]) => entry)
-    .map(([id, entry]) => toInstalledPlugin(id, entry))
-    .sort((a, b) => a.id.localeCompare(b.id));
+    .map(([id, entry]) => toInstalledPlugin(id, entry));
+  return { plugins, warnings };
+}
+
+/** 동기화 목록의 폴더 이름은 경로 조작이 없도록 안전한 이름만 받는다. */
+const SAFE_DIR_NAME = /^[\w.-]+$/;
+
+const listSubdirs = (dir) => {
+  try {
+    return readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.isSymbolicLink()).map((e) => e.name);
+  } catch {
+    return [];
+  }
+};
+
+/** 동기화 버킷 하나(manifest.json + 플러그인 폴더들)를 읽는다. */
+const readSyncedBucket = (bucket) => {
+  const { data } = readJsonFile(join(bucket, 'manifest.json'));
+  const entries = Array.isArray(data?.plugins) ? data.plugins.filter(isPlainObject) : [];
+  return entries.flatMap((entry) => {
+    if (typeof entry.name !== 'string' || !SAFE_DIR_NAME.test(entry.name) || entry.name.startsWith('.')) return [];
+    const installPath = join(bucket, entry.name);
+    const pluginJson = readJsonFile(join(installPath, '.claude-plugin', 'plugin.json')).data;
+    const name = typeof pluginJson?.name === 'string' ? pluginJson.name : '';
+    const id = `${name}@${typeof entry.marketplaceName === 'string' ? entry.marketplaceName : ''}`;
+    if (!PLUGIN_ID_PATTERN.test(id)) return [];
+    const version = typeof pluginJson.version === 'string' ? pluginJson.version : entry.version;
+    return [toInstalledPlugin(id, { scope: 'synced', installPath, version, lastUpdated: entry.updatedAt })];
+  });
+};
+
+/**
+ * claude.ai 계정에서 동기화된 플러그인(~/.claude/plugins/synced/<버킷>/)을 읽는다.
+ * 이 플러그인들은 installed_plugins.json 에 기록되지 않는다.
+ * @param {string} configDir
+ * @returns {InstalledPlugin[]}
+ */
+export function readSyncedPlugins(configDir) {
+  const syncedDir = join(dirname(configPaths(configDir).installed), 'synced');
+  return listSubdirs(syncedDir).flatMap((bucket) => readSyncedBucket(join(syncedDir, bucket)));
+}
+
+/**
+ * 설치된 플러그인 목록(직접 설치 + 계정 동기화)을 id 순으로 돌려준다.
+ * 한 플러그인이 여러 scope 에 설치되었으면 user 범위 항목을, 없으면 첫 항목을 대표로 쓴다.
+ * 같은 id 가 양쪽에 있으면 직접 설치한 쪽을 쓴다.
+ * @param {string} configDir
+ * @returns {{ plugins: InstalledPlugin[], warnings: string[] }}
+ */
+export function readRegistry(configDir) {
+  const installed = readInstalled(configDir);
+  const known = new Set(installed.plugins.map((p) => p.id));
+  const synced = [...new Map(readSyncedPlugins(configDir).filter((p) => !known.has(p.id)).map((p) => [p.id, p])).values()];
+  // 동기화 플러그인만 있는 경우 "목록 파일이 없다" 경고는 혼란스러우므로 뺀다.
+  const warnings = installed.plugins.length === 0 && synced.length > 0 && !readJsonFile(configPaths(configDir).installed).exists
+    ? [] : installed.warnings;
+  const plugins = [...installed.plugins, ...synced].sort((a, b) => a.id.localeCompare(b.id));
   return { plugins, warnings };
 }
 

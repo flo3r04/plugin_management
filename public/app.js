@@ -70,7 +70,7 @@ function renderSidebar(data) {
       p.missing ? el('span', { class: 'badge warn', text: '파일 없음' })
         : el('span', { class: `badge ${p.enabled ? 'on' : 'off'}`, text: p.enabled ? '켜짐' : '꺼짐' }),
     ]),
-    el('div', { class: 'meta', text: `v${p.version || '?'} · ${p.marketplace} · ${p.scope}` }),
+    el('div', { class: 'meta', text: `v${p.version || '?'} · ${p.marketplace} · ${scopeLabel(p.scope)}` }),
     el('div', { class: 'meta', text: p.role }),
   ]))));
   if (data.plugins.length === 0) list.replaceChildren(el('li', { class: 'muted', text: '설치된 플러그인이 없습니다.' }));
@@ -82,6 +82,10 @@ function renderSidebar(data) {
 
 // ---------- 상세 ----------
 
+/** 설치 범위를 한국어로 */
+const SCOPE_LABELS = { user: '사용자 전체', project: '프로젝트', local: '로컬', synced: 'claude.ai 계정 동기화' };
+const scopeLabel = (scope) => SCOPE_LABELS[scope] ?? scope;
+
 function toggleSwitch(detail) {
   const input = el('input', {
     type: 'checkbox',
@@ -91,7 +95,8 @@ function toggleSwitch(detail) {
     disabled: READ_ONLY || detail.scope !== 'user',
     onchange: (e) => setEnabled(detail.id, e.target.checked, e.target),
   });
-  const reason = READ_ONLY ? STATIC_MODE_MESSAGE : detail.scope !== 'user' ? '이 범위는 터미널에서 변경하세요' : '';
+  const reason = READ_ONLY ? STATIC_MODE_MESSAGE : detail.scope === 'synced' ? '계정 동기화 플러그인은 /plugin 메뉴나 Claude 앱 설정에서 바꾸세요'
+    : detail.scope !== 'user' ? '이 범위는 터미널에서 변경하세요' : '';
   return el('label', { class: 'switch', title: reason }, [
     input, el('span', { class: 'track' }), el('span', { text: detail.enabled ? '켜짐' : '꺼짐' }),
   ]);
@@ -107,7 +112,7 @@ function stats(detail) {
 
 function overviewTab(d) {
   const info = [
-    ['ID', d.id], ['버전', d.version], ['범위', d.scope], ['제작자', d.author], ['라이선스', d.license],
+    ['ID', d.id], ['버전', d.version], ['범위', scopeLabel(d.scope)], ['제작자', d.author], ['라이선스', d.license],
     ['홈페이지', d.homepage], ['저장소', d.repository], ['설치일', formatDate(d.installedAt)],
     ['업데이트', formatDate(d.lastUpdated)], ['설치 경로', d.installPath],
   ].filter(([, v]) => v);
