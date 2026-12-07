@@ -8,6 +8,8 @@ import {
 import { SECURITY_HEADERS, MAX_BODY_BYTES, isAllowedHost, isAllowedOrigin, isJsonContentType } from './security.js';
 import { createTranslationManager } from './translation-jobs.js';
 import { createClaudeRunner } from './translator.js';
+import { listFolders, getFolderPluginStates, setFolderPluginState } from './projects.js';
+import { resolveClaudeJsonPath } from './config.js';
 
 const APP_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_DIR = join(APP_DIR, 'public');
@@ -19,6 +21,7 @@ const STATIC_FILES = new Map([
   ['/index.html', ['index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/features.js', ['features.js', 'text/javascript; charset=utf-8']],
+  ['/projects.js', ['projects.js', 'text/javascript; charset=utf-8']],
   ['/static-api.js', ['static-api.js', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
 ]);
@@ -26,6 +29,8 @@ const STATIC_FILES = new Map([
 const DETAIL_ROUTE = /^\/api\/plugins\/([^/]+)$/;
 const TOGGLE_ROUTE = /^\/api\/plugins\/([^/]+)\/toggle$/;
 const TRANSLATE_ROUTE = /^\/api\/plugins\/([^/]+)\/translate$/;
+const FOLDERS_ROUTE = '/api/projects';
+const FOLDER_PLUGINS_ROUTE = '/api/projects/plugins';
 
 const send = (res, status, body, contentType) => {
   res.writeHead(status, { ...SECURITY_HEADERS, 'content-type': contentType });
@@ -93,6 +98,13 @@ const readJsonRequest = async (req, res, port) => {
 const ID_ERROR = '플러그인 id 형식이 올바르지 않습니다.';
 
 const handlePost = async (ctx, req, res, url, port) => {
+  if (url.pathname === FOLDER_PLUGINS_ROUTE) {
+    const { body, error } = await readJsonRequest(req, res, port);
+    if (error) return undefined;
+    const result = setFolderPluginState(ctx, body?.path, body?.id, body?.state);
+    ctx.notifyChange();
+    return ok(res, result);
+  }
   const toggle = TOGGLE_ROUTE.exec(url.pathname);
   const translate = TRANSLATE_ROUTE.exec(url.pathname);
   if (!toggle && !translate) return fail(res, 404, '찾을 수 없습니다.');
@@ -111,6 +123,8 @@ const handlePost = async (ctx, req, res, url, port) => {
 const handleGet = async (ctx, res, url) => {
   const { pathname } = url;
   if (pathname === '/api/plugins') return ok(res, listPlugins(ctx.configDir));
+  if (pathname === FOLDERS_ROUTE) return ok(res, listFolders(ctx));
+  if (pathname === FOLDER_PLUGINS_ROUTE) return ok(res, getFolderPluginStates(ctx, url.searchParams.get('path')));
   if (pathname === '/api/search') return ok(res, searchComponents(ctx.configDir, url.searchParams.get('q'), ctx));
   const translate = TRANSLATE_ROUTE.exec(pathname);
   if (translate) {
@@ -129,12 +143,14 @@ const handleGet = async (ctx, res, url) => {
 
 /**
  * 로컬 플러그인 관리 웹 서버를 만든다. listen 은 호출하는 쪽에서 한다.
- * @param {{ configDir: string, dataDir?: string, runner?: (prompt: string) => Promise<string>, onChange?: () => void }} options
+ * @param {{ configDir: string, dataDir?: string, runner?: (prompt: string) => Promise<string>, onChange?: () => void, claudeJsonPath?: string }} options
  *   dataDir: 번역 저장 폴더(기본: 앱 폴더/data), runner: 번역 실행기(기본: claude CLI),
- *   onChange: 켜기/끄기·번역 완료 후 호출(스냅샷 HTML 갱신용)
+ *   onChange: 켜기/끄기·번역 완료 후 호출(스냅샷 HTML 갱신용), claudeJsonPath: 폴더 목록을 읽을 .claude.json
  * @returns {import('node:http').Server}
  */
-export function createAppServer({ configDir, dataDir = DEFAULT_DATA_DIR, runner = createClaudeRunner(), onChange = () => {} }) {
+export function createAppServer({
+  configDir, dataDir = DEFAULT_DATA_DIR, runner = createClaudeRunner(), onChange = () => {}, claudeJsonPath = resolveClaudeJsonPath(),
+}) {
   // 후처리(onChange) 실패가 요청 처리를 망치지 않게 한다.
   const notifyChange = () => {
     try {
@@ -144,7 +160,7 @@ export function createAppServer({ configDir, dataDir = DEFAULT_DATA_DIR, runner 
     }
   };
   const jobs = createTranslationManager({ dataDir, runner, onFinish: notifyChange });
-  const ctx = Object.freeze({ configDir, dataDir, jobs, notifyChange });
+  const ctx = Object.freeze({ configDir, dataDir, jobs, notifyChange, claudeJsonPath });
   const server = createServer(async (req, res) => {
     const { port } = server.address();
     try {
