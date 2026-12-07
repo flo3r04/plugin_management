@@ -1,0 +1,115 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { createFixture } from './helpers.js';
+import { createAppServer } from '../src/server.js';
+
+let fx;
+let server;
+let base;
+let origin;
+
+before(async () => {
+  fx = createFixture();
+  server = createAppServer({ configDir: fx.root });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  base = `http://127.0.0.1:${port}`;
+  origin = base;
+});
+
+after(async () => {
+  await new Promise((resolve) => server.close(resolve));
+  fx.cleanup();
+});
+
+const getJson = async (path) => {
+  const res = await fetch(base + path);
+  return { status: res.status, body: await res.json(), headers: res.headers };
+};
+
+const toggle = (id, body, headers = {}) =>
+  fetch(`${base}/api/plugins/${encodeURIComponent(id)}/toggle`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin, ...headers },
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  });
+
+test('GET /api/plugins 는 요약 목록을 돌려준다', async () => {
+  const { status, body } = await getJson('/api/plugins');
+  assert.equal(status, 200);
+  assert.equal(body.success, true);
+  const [demo, off] = body.data.plugins;
+  assert.equal(demo.id, 'demo@market');
+  assert.equal(demo.enabled, true);
+  assert.deepEqual(demo.counts, { agents: 1, skills: 2, commands: 1, hooks: 3, mcpServers: 1 });
+  assert.equal(off.enabled, false);
+  assert.equal(off.missing, true);
+  assert.deepEqual(body.data.marketplaces.map((m) => m.name), ['market']);
+});
+
+test('GET /api/plugins/:id 는 상세, 장점, 켜고 끄는 방법을 준다', async () => {
+  const { status, body } = await getJson('/api/plugins/demo%40market');
+  assert.equal(status, 200);
+  const p = body.data;
+  assert.equal(p.agents[0].name, 'planner');
+  assert.ok(p.benefits.length > 0);
+  assert.ok(p.howToToggle.some((h) => h.includes('claude plugin disable demo@market')));
+  assert.deepEqual(p.configOptions, [{ key: 'hooks_enabled', title: 'Enable hooks', description: 'Run hooks', type: 'boolean', configured: true }]);
+  assert.ok(!JSON.stringify(p).includes('synthetic-value'), '설정 값은 노출하지 않는다');
+});
+
+test('미등록 id 는 404', async () => {
+  assert.equal((await getJson('/api/plugins/nope%40x')).status, 404);
+});
+
+test('GET /api/search 는 구성요소를 검색한다', async () => {
+  const { body } = await getJson('/api/search?q=TESTS');
+  assert.deepEqual(body.data.map((r) => [r.pluginId, r.kind, r.name]), [['demo@market', 'skill', 'tdd']]);
+  assert.deepEqual((await getJson('/api/search?q=')).body.data, []);
+});
+
+test('토글하면 settings.json 에 반영된다', async () => {
+  const res = await toggle('demo@market', { enabled: false });
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).data.enabled, false);
+  const settings = JSON.parse(readFileSync(join(fx.root, 'settings.json'), 'utf8'));
+  assert.equal(settings.enabledPlugins['demo@market'], false);
+  assert.equal(settings.theme, 'dark');
+  await toggle('demo@market', { enabled: true });
+});
+
+test('토글 보안 검사', async () => {
+  assert.equal((await toggle('demo@market', { enabled: true }, { origin: 'http://evil.example' })).status, 403);
+  assert.equal((await toggle('demo@market', { enabled: true }, { origin: '' })).status, 403);
+  assert.equal((await toggle('demo@market', { enabled: true }, { 'content-type': 'text/plain' })).status, 415);
+  assert.equal((await toggle('demo@market', '{bad')).status, 400);
+  assert.equal((await toggle('demo@market', { enabled: 'yes' })).status, 400);
+  assert.equal((await toggle('ghost@market', { enabled: true })).status, 404);
+  assert.equal((await toggle('demo@market', 'x'.repeat(20_000))).status, 413);
+});
+
+test('Host 헤더가 다르면 거부한다 (DNS rebinding 방지)', async () => {
+  const { request } = await import('node:http');
+  const status = await new Promise((resolve, reject) => {
+    const req = request(`${base}/api/plugins`, { headers: { host: 'evil.example' } }, (res) => {
+      res.resume();
+      resolve(res.statusCode);
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  assert.equal(status, 403);
+});
+
+test('정적 파일과 보안 헤더를 제공하고 경로 탐색을 막는다', async () => {
+  const res = await fetch(`${base}/`);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type'), /text\/html/);
+  assert.match(res.headers.get('content-security-policy'), /default-src 'self'/);
+  assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal((await fetch(`${base}/app.js`)).status, 200);
+  assert.equal((await fetch(`${base}/..%2fpackage.json`)).status, 404);
+  assert.equal((await fetch(`${base}/api/unknown`)).status, 404);
+});
