@@ -85,7 +85,7 @@ function renderSidebar(data) {
 // ---------- 상세 ----------
 
 /** 설치 범위를 한국어로 */
-const SCOPE_LABELS = { user: '사용자 전체', project: '프로젝트', local: '로컬', synced: 'claude.ai 계정 동기화' };
+const SCOPE_LABELS = { user: '사용자 전체', project: '프로젝트', local: '로컬', synced: 'claude.ai 계정 동기화', standalone: '~/.claude/skills' };
 const scopeLabel = (scope) => SCOPE_LABELS[scope] ?? scope;
 
 function toggleSwitch(detail) {
@@ -97,7 +97,8 @@ function toggleSwitch(detail) {
     disabled: READ_ONLY || detail.scope !== 'user',
     onchange: (e) => setEnabled(detail.id, e.target.checked, e.target),
   });
-  const reason = READ_ONLY ? STATIC_MODE_MESSAGE : detail.scope === 'synced' ? '계정 동기화 플러그인은 /plugin 메뉴나 Claude 앱 설정에서 바꾸세요'
+  const reason = READ_ONLY ? STATIC_MODE_MESSAGE : detail.scope === 'standalone' ? '개별 설치 스킬은 스위치 없이 항상 사용됩니다'
+    : detail.scope === 'synced' ? '계정 동기화 플러그인은 /plugin 메뉴나 Claude 앱 설정에서 바꾸세요'
     : detail.scope !== 'user' ? '이 범위는 터미널에서 변경하세요' : '';
   return el('label', { class: 'switch', title: reason }, [
     input, el('span', { class: 'track' }), el('span', { text: detail.enabled ? '켜짐' : '꺼짐' }),

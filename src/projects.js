@@ -131,7 +131,8 @@ const statesFor = (ctx, folder) => {
     project: readFolderSettings(paths.shared, '.claude/settings.json', warnings),
     local: readFolderSettings(paths.local, '.claude/settings.local.json', warnings),
   };
-  const installed = new Map(readRegistry(ctx.configDir).plugins.map((p) => [p.id, p]));
+  // 개별 설치 스킬 묶음은 enabledPlugins 로 켜고 끌 수 없으므로 뺀다.
+  const installed = new Map(readRegistry(ctx.configDir).plugins.filter((p) => p.scope !== 'standalone').map((p) => [p.id, p]));
   const ids = new Set([...installed.keys(), ...Object.values(layers).flatMap((m) => Object.keys(m))]);
   const plugins = [...ids].filter((id) => PLUGIN_ID_PATTERN.test(id)).map((id) => {
     const user = boolOrNull(layers.user, id);

@@ -1,4 +1,4 @@
-import { readRegistry, readSettings, readMarketplaces } from './registry.js';
+import { readRegistry, readSettings, readMarketplaces, readMarketplaceEntry } from './registry.js';
 import { scanPlugin } from './scanner.js';
 import { deriveBenefits, summarizeRole } from './benefits.js';
 import { setPluginEnabled, SettingsInvalidError } from './settings-writer.js';
@@ -23,11 +23,18 @@ const SCAN_CACHE_TTL_MS = 5_000;
 
 /** 검색은 입력마다 호출되므로 디스크 스캔 결과를 잠깐 캐시한다. */
 const scanCache = new Map();
-const cachedScan = (installPath) => {
-  const hit = scanCache.get(installPath);
+/** 마켓플레이스 항목이 지정한 구성요소 경로(strict: false 플러그인은 여기에만 있다) */
+const MANIFEST_PATH_FIELDS = ['skills', 'commands', 'agents'];
+const manifestOverrideFor = (configDir, plugin) => {
+  const entry = readMarketplaceEntry(configDir, plugin.marketplace, plugin.name);
+  return entry ? Object.fromEntries(MANIFEST_PATH_FIELDS.filter((k) => Object.hasOwn(entry, k)).map((k) => [k, entry[k]])) : {};
+};
+
+const cachedScan = (configDir, plugin) => {
+  const hit = scanCache.get(plugin.installPath);
   if (hit && Date.now() - hit.at < SCAN_CACHE_TTL_MS) return hit.detail;
-  const detail = scanPlugin(installPath);
-  scanCache.set(installPath, { at: Date.now(), detail });
+  const detail = scanPlugin(plugin.installPath, { manifestOverride: manifestOverrideFor(configDir, plugin) });
+  scanCache.set(plugin.installPath, { at: Date.now(), detail });
   return detail;
 };
 
@@ -40,6 +47,8 @@ export class ServiceError extends Error {
 }
 
 const enabledMap = (settings) => (isPlainObject(settings?.enabledPlugins) ? settings.enabledPlugins : {});
+/** 개별 설치 스킬은 스위치 없이 항상 쓰인다. */
+const isEnabled = (plugin, enabled) => plugin.scope === 'standalone' || enabled[plugin.id] === true;
 const configuredOptions = (settings, id) => {
   const options = settings?.pluginConfigs?.[id]?.options;
   return isPlainObject(options) ? options : {};
@@ -71,6 +80,12 @@ const toSummary = (plugin, detail, enabled) => ({
 /** claude.ai 계정에서 동기화된 플러그인은 앱이 settings.json 으로 바꾸지 않는다(키 형식이 공개되지 않음). */
 const SYNCED_TOGGLE_HINT = 'claude.ai 계정에서 동기화된 플러그인입니다. Claude Code 에서 /plugin 메뉴 또는 Claude 앱의 플러그인(디렉터리) 설정에서 켜고 끄세요.';
 
+const STANDALONE_TOGGLE_HINT = [
+  '플러그인 없이 ~/.claude/skills (또는 agents·commands) 폴더에 직접 넣은 항목이라 켜짐/꺼짐 스위치가 없습니다.',
+  '쓰지 않으려면 ~/.claude/skills 에서 해당 스킬 폴더를 다른 곳으로 옮기거나 지우세요.',
+  '변경 사항은 Claude Code 를 다시 시작하면 반영됩니다.',
+];
+
 /**
  * 플러그인을 켜고 끄는 방법을 한국어로 안내한다.
  * @param {string} id
@@ -78,6 +93,7 @@ const SYNCED_TOGGLE_HINT = 'claude.ai 계정에서 동기화된 플러그인입�
  * @returns {string[]}
  */
 export function howToToggle(id, scope) {
+  if (scope === 'standalone') return STANDALONE_TOGGLE_HINT;
   if (scope === 'synced') {
     return [
       SYNCED_TOGGLE_HINT,
@@ -106,7 +122,7 @@ export function listPlugins(configDir) {
   const ctx = loadContext(configDir);
   const enabled = enabledMap(ctx.settings);
   return {
-    plugins: ctx.plugins.map((p) => toSummary(p, cachedScan(p.installPath), enabled[p.id] === true)),
+    plugins: ctx.plugins.map((p) => toSummary(p, cachedScan(configDir, p), isEnabled(p, enabled))),
     marketplaces: readMarketplaces(configDir),
     warnings: ctx.settingsError ? [...ctx.warnings, `settings.json 을 읽을 수 없습니다: ${ctx.settingsError}`] : ctx.warnings,
   };
@@ -150,7 +166,7 @@ const findPlugin = (configDir, id) => {
   const ctx = loadContext(configDir);
   const plugin = ctx.plugins.find((p) => p.id === id);
   if (!plugin) throw new ServiceError(404, `설치되지 않은 플러그인입니다: ${id}`);
-  return { ctx, plugin, detail: cachedScan(plugin.installPath) };
+  return { ctx, plugin, detail: cachedScan(configDir, plugin) };
 };
 
 const versionOf = (plugin, detail) => str(detail.manifest.version) || plugin.version || 'unknown';
@@ -167,7 +183,7 @@ export function getPluginDetail(configDir, id, options = {}) {
   const { manifest } = detail;
   const translation = options.dataDir ? loadTranslation(options.dataDir, id, versionOf(plugin, detail)) : null;
   return {
-    ...toSummary(plugin, detail, enabledMap(ctx.settings)[id] === true),
+    ...toSummary(plugin, detail, isEnabled(plugin, enabledMap(ctx.settings))),
     author: str(manifest.author?.name) || str(manifest.author),
     homepage: str(manifest.homepage),
     repository: str(manifest.repository) || str(manifest.repository?.url),
@@ -205,7 +221,7 @@ export function searchComponents(configDir, query, options = {}) {
   if (!q) return [];
   const { plugins } = readRegistry(configDir);
   return plugins.flatMap((plugin) => {
-    const detail = cachedScan(plugin.installPath);
+    const detail = cachedScan(configDir, plugin);
     const translation = options.dataDir ? loadTranslation(options.dataDir, plugin.id, versionOf(plugin, detail)) : null;
     const localized = localize(detail, translation);
     return KIND_FIELDS.flatMap(([kind, field]) => localized[field]
@@ -244,6 +260,7 @@ export function togglePlugin(configDir, id, enabled) {
   const plugin = readRegistry(configDir).plugins.find((p) => p.id === id);
   if (!plugin) throw new ServiceError(404, `설치되지 않은 플러그인입니다: ${id}`);
   if (plugin.scope === 'synced') throw new ServiceError(409, SYNCED_TOGGLE_HINT);
+  if (plugin.scope === 'standalone') throw new ServiceError(409, STANDALONE_TOGGLE_HINT[0]);
   if (plugin.scope !== 'user') {
     throw new ServiceError(409, `${plugin.scope} 범위 플러그인은 터미널에서 바꿔 주세요: claude plugin ${enabled ? 'enable' : 'disable'} ${id} --scope ${plugin.scope}`);
   }
