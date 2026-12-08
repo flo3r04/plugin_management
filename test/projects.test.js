@@ -135,3 +135,8 @@ test('.claude.json 의 상대 경로·네트워크(UNC) 경로 키는 무시하�
   assert.throws(() => setFolderPluginState(ctx, projA, 'demo@market', 'on'), (err) => err.status === 409 && !/SECRET/.test(err.message));
   assert.doesNotMatch(getFolderPluginStates(ctx, projA).warnings.join(' '), /SECRET/);
 }));
+
+test('폴더별 목록에는 켜고 끌 수 없는 개별 설치 스킬 항목을 넣지 않는다', () => withProjects(({ ctx, fx, projA }) => {
+  writeFixture(join(fx.root, 'skills', 's1', 'SKILL.md'), '---\nname: s1\n---');
+  assert.equal(getFolderPluginStates(ctx, projA).plugins.some((p) => p.id.endsWith('@local-skills')), false);
+}));
