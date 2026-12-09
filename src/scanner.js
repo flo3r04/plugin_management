@@ -110,10 +110,17 @@ const describeServer = (cfg) => {
   return [cfg.command ?? '', args].filter(Boolean).join(' ');
 };
 
+const isServerConfig = (cfg) => isPlainObject(cfg) && (typeof cfg.command === 'string' || typeof cfg.url === 'string');
+
+/** .mcp.json 은 { mcpServers: {...} } 또는 서버를 바로 나열한 { 이름: {...} } 두 형식이 쓰인다. */
+const mcpFromFile = (data) => {
+  if (isPlainObject(data?.mcpServers)) return data.mcpServers;
+  return isPlainObject(data) ? Object.fromEntries(Object.entries(data).filter(([, cfg]) => isServerConfig(cfg))) : {};
+};
+
 const scanMcp = (root, manifest) => {
-  const fromFile = readJsonFile(join(root, '.mcp.json')).data;
   const merged = {
-    ...(isPlainObject(fromFile?.mcpServers) ? fromFile.mcpServers : {}),
+    ...mcpFromFile(readJsonFile(join(root, '.mcp.json')).data),
     ...(isPlainObject(manifest.mcpServers) ? manifest.mcpServers : {}),
   };
   return Object.entries(merged).map(([name, cfg]) => ({ name, command: describeServer(cfg) }));
