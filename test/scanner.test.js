@@ -75,3 +75,13 @@ test('installPath 가 비어 있으면 missing', () => {
   assert.equal(scanPlugin('').missing, true);
   assert.equal(scanPlugin(undefined).missing, true);
 });
+
+test('.mcp.json 이 mcpServers 없이 서버를 바로 나열해도 읽는다', () => {
+  const fx = createFixture();
+  try {
+    writeFixture(join(fx.demoPath, '.mcp.json'), { playwright: { command: 'npx', args: ['@playwright/mcp@latest'] }, note: 'not a server' });
+    assert.deepEqual(scanPlugin(fx.demoPath).mcpServers, [{ name: 'playwright', command: 'npx @playwright/mcp@latest' }]);
+  } finally {
+    fx.cleanup();
+  }
+});
